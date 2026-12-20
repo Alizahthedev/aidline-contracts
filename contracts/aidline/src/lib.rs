@@ -2505,10 +2505,39 @@ impl Aidline {
         // Advance is the lesser of the 20% cap and available escrow.
         let advance = if available < cap { available } else { cap };
 
-        let obligation_before = Self::campaign_obligation(&env, &campaign);
-        Self::pay_beneficiaries(&env, &campaign, advance)?;
+        let fee_bps = storage::platform_fee(&env);
+        let treasury = if fee_bps > 0 {
+            storage::treasury(&env)
+        } else {
+            None
+        };
+        let fee = if fee_bps > 0 && treasury.is_some() {
+            advance
+                .checked_mul(fee_bps as i128)
+                .ok_or(Error::InvalidAmount)?
+                / BPS_DENOM
+        } else {
+            0
+        };
+        let beneficiary_payout = advance - fee;
 
-        // Record: advance is accounted as both released and emergency_advance.
+        let obligation_before = Self::campaign_obligation(&env, &campaign);
+        if beneficiary_payout > 0 {
+            Self::pay_beneficiaries(&env, &campaign, beneficiary_payout)?;
+        }
+        if fee > 0
+            && let Some(ref treasury_addr) = treasury
+        {
+            Self::transfer_if_positive(
+                &env,
+                &campaign.token,
+                &env.current_contract_address(),
+                treasury_addr,
+                fee,
+            )?;
+        }
+
+        // Record: gross advance is accounted as both released and emergency_advance.
         campaign.released += advance;
         campaign.emergency_advance = advance;
         storage::save_campaign(&env, &campaign);
@@ -2519,6 +2548,7 @@ impl Aidline {
             verifier: campaign.verifier.clone(),
             milestone_index: 0,
             amount: advance,
+            fee,
         }
         .publish(&env);
 
@@ -2780,11 +2810,19 @@ impl Aidline {
             None
         };
         let fee = if fee_bps > 0 && treasury.is_some() {
-            let raw_fee = milestone_amount
+            let total_fee = milestone_amount
                 .checked_mul(fee_bps as i128)
                 .ok_or(Error::InvalidAmount)?
                 / BPS_DENOM;
-            raw_fee.min(remaining)
+            let advance_fee = if already_paid > 0 {
+                already_paid
+                    .checked_mul(fee_bps as i128)
+                    .ok_or(Error::InvalidAmount)?
+                    / BPS_DENOM
+            } else {
+                0
+            };
+            total_fee.saturating_sub(advance_fee).min(remaining)
         } else {
             0
         };

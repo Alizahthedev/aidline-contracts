@@ -305,8 +305,10 @@ pub struct EmergencyAdvanceReleased {
     pub verifier: Address,
     /// Milestone index the advance is charged against (always 0).
     pub milestone_index: u32,
-    /// Amount transferred to the beneficiary as the advance.
+    /// Gross advance amount charged against milestone 0.
     pub amount: i128,
+    /// Platform fee deducted from the advance and sent to the treasury.
+    pub fee: i128,
 }
 
 // ─── Issue #114: donor votes to cancel ───────────────────────────────────────

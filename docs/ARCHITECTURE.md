@@ -78,7 +78,7 @@ Reassignment never moves counters: the previous verifier keeps what happened whi
 A campaign normally pays one beneficiary. `create_campaign_with_beneficiaries` takes up to `MAX_BENEFICIARIES` (10) recipients with shares in basis points instead.
 
 - **Validation:** shares are positive, sum to exactly 10,000 and name distinct addresses, and the verifier cannot be one of the beneficiaries (`ConflictOfInterest`). Anything else is `InvalidBeneficiaries`.
-- **Payout:** `approve_milestone` (after the platform fee) and `emergency_fast_track` give each beneficiary `amount * bps / 10_000`, rounded down. The rounding dust goes to the first beneficiary, so the payments always sum to exactly the amount released.
+- **Payout:** `approve_milestone` and `emergency_fast_track` (both after the platform fee) give each beneficiary `amount * bps / 10_000`, rounded down. The rounding dust goes to the first beneficiary, so the payments always sum to exactly the amount released.
 - **Events:** every recipient that receives funds gets a `paid` event with the campaign id, the recipient and the amount.
 - **Single beneficiary:** a one-entry list, or `create_campaign`, behaves exactly as before. `get_beneficiaries` returns the single beneficiary with 10,000 bps for those campaigns.
 
@@ -119,7 +119,7 @@ The admin can configure an optional platform fee and treasury address to sustain
 
 - **Capped Rate:** The platform fee is specified in basis points and capped at 200 bps (2.00%). The default is 0 bps (no fee).
 - **Treasury Address:** Fees are routed to the stored `treasury` address. If no treasury address is set or the fee is 0 bps, no fee is taken.
-- **Collection on Milestone Release:** The fee is calculated and deducted when a milestone is approved and released (`fee = milestone_amount * fee_bps / 10_000`). The net payout is transferred to the beneficiary, and the fee is transferred directly to the treasury address.
+- **Collection on Milestone Release and Emergency Advance:** The fee is calculated and deducted proportionally when an emergency fast-track advance is released (`advance_fee = advance * fee_bps / 10_000`) and reconciled when a milestone is approved and released (`total_fee = milestone_amount * fee_bps / 10_000`, with any `advance_fee` already collected on milestone 0 subtracted). The net payout is transferred to the beneficiary, and the fee is transferred directly to the treasury address, so the total platform fee for milestone 0 is identical whether or not `emergency_fast_track` was used.
 - **Transparency:** The exact fee deducted is included in the `released` event.
 - **Refund Math Unaffected:** Because the entire scheduled milestone amount leaves contract escrow on release (`beneficiary_payout + fee == milestone_amount`), the total released accounting reflects all escrow deductions. Donor refund calculations `contribution * (raised - released) / raised` remain unaffected and exact.
 
@@ -173,7 +173,7 @@ All entity-scoped events use a standardized topic layout: `(action_symbol, prima
 | --- | --- | --- | --- | --- |
 | `CampaignCreated` | `created` | `campaign_id` | — | `creator`, `beneficiary`, `verifier`, `kind`, `goal`, `deadline`, `min_donation` |
 | `Donated` | `donated` | `campaign_id` | `donor` | `amount` |
-| `EmergencyAdvanceReleased` | `em_adv` | `campaign_id` | `verifier` | `milestone_index`, `amount` |
+| `EmergencyAdvanceReleased` | `em_adv` | `campaign_id` | `verifier` | `milestone_index`, `amount`, `fee` |
 | `MilestoneReleased` | `released` | `campaign_id` | `index` | `amount`, `fee`, `net_transferred`, `proof_uri`, `cumulative_released`, `is_completed` |
 | `MilestoneProposed` | `proposed` | `campaign_id` | `index` | `ready_at` |
 | `MilestoneBlocked` | `blocked` | `campaign_id` | `index` | `by` |
