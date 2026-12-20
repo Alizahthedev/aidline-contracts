@@ -504,16 +504,16 @@ Frontends and indexers frequently need to enumerate who donated to a campaign wi
 
 To help contributors understand the impact of contract changes, the following table tracks the resource costs (CPU instructions and memory usage) for the main entry points.
 
-| Function | CPU Instructions | Memory | Notes |
-| -------- | ---------------: | -----: | ----- |
-| `create_campaign` | (Requires Regeneration) | (Requires Regeneration) | 2 milestones |
-| `donate` | (Requires Regeneration) | (Requires Regeneration) | Standard donation |
-| `emergency_fast_track` | (Requires Regeneration) | (Requires Regeneration) | First-time advance |
-| `approve_milestone` | (Requires Regeneration) | (Requires Regeneration) | Milestone 1 |
-| `cancel_campaign` | (Requires Regeneration) | (Requires Regeneration) | By creator |
-| `refund` | (Requires Regeneration) | (Requires Regeneration) | Single donor |
+| Function | CPU Instructions | Memory (bytes) | Notes |
+| -------- | ---------------: | -------------: | ----- |
+| `create_campaign` | 427,011 | 185,837 | 2 milestones |
+| `donate` | 751,153 | 275,839 | Standard donation |
+| `emergency_fast_track` | 640,565 | 238,843 | First-time advance |
+| `approve_milestone` | 1,018,493 | 337,132 | Milestone 1 |
+| `cancel_campaign` | 502,772 | 192,132 | By creator |
+| `refund` | 768,457 | 261,578 | Single donor |
 
-*Note: The values above currently require regeneration.*
+*Measured via `cargo test test_measure_resource_costs -- --nocapture` on `soroban-sdk 28.0.0` (target toolchain `1.95.0`, Soroban native test host default budget, unoptimized test profile).*
 
 ### How to regenerate the table
 
