@@ -220,3 +220,34 @@ fn blocking_clears_the_proof_uris_so_a_reproposal_starts_clean() {
     assert_eq!(proofs.len(), 1);
     assert_eq!(proofs.get(0).unwrap(), good);
 }
+
+#[test]
+fn cancelling_campaign_clears_pending_approval() {
+    let s = Setup::new();
+    let id = funded(&s, WINDOW);
+
+    s.client
+        .propose_milestone_approval(&id, &s.verifier, &s.proof());
+    assert!(s.client.pending_approval(&id).is_some());
+
+    s.client.cancel_campaign(&s.creator, &id);
+    assert_eq!(s.client.get_campaign(&id).status, CampaignStatus::Cancelled);
+    assert!(s.client.pending_approval(&id).is_none());
+}
+
+#[test]
+fn vote_cancel_clears_pending_approval() {
+    let s = Setup::new();
+    let id = windowed(&s, WINDOW);
+    let donor = s.donor(1_000);
+    s.client.donate(&donor, &id, &1_000);
+
+    s.client
+        .propose_milestone_approval(&id, &s.verifier, &s.proof());
+    assert!(s.client.pending_approval(&id).is_some());
+
+    jump(&s, crate::STALL_PERIOD);
+    assert!(s.client.vote_cancel(&donor, &id));
+    assert_eq!(s.client.get_campaign(&id).status, CampaignStatus::Cancelled);
+    assert!(s.client.pending_approval(&id).is_none());
+}
