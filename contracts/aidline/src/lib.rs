@@ -543,9 +543,8 @@ impl Aidline {
     ///   contract address itself.
     /// - [`Error::TokenTransferFailed`]: transferring the surplus dust to `to`
     ///   failed.
-    pub fn sweep_dust(env: Env, to: Address) -> Result<i128, Error> {
-        Self::ensure_current_schema(&env)?;
     pub fn sweep_dust(env: Env, token: Address, to: Address) -> Result<i128, Error> {
+        Self::ensure_current_schema(&env)?;
         storage::admin(&env)?.require_auth();
         storage::bump_instance(&env);
         if to == env.current_contract_address() {
@@ -1048,7 +1047,7 @@ impl Aidline {
         milestones: Vec<i128>,
     ) -> Result<u64, Error> {
         let mut verifiers = Vec::new(&env);
-        verifiers.push_back(verifier.clone());
+        verifiers.push_back(verifier);
         Self::create_multisig_campaign_inner(
             env,
             creator,
@@ -1087,7 +1086,7 @@ impl Aidline {
         min_donation: i128,
     ) -> Result<u64, Error> {
         let mut verifiers = Vec::new(&env);
-        verifiers.push_back(verifier.clone());
+        verifiers.push_back(verifier);
         Self::create_multisig_campaign_inner(
             env,
             creator,
@@ -1124,7 +1123,7 @@ impl Aidline {
         approval_cooldown: u64,
     ) -> Result<u64, Error> {
         let mut verifiers = Vec::new(&env);
-        verifiers.push_back(verifier.clone());
+        verifiers.push_back(verifier);
         Self::create_multisig_campaign_inner(
             env,
             creator,
@@ -1311,21 +1310,7 @@ impl Aidline {
             return Err(Error::InvalidMilestones);
         }
         Self::validate_milestones(&milestones)?;
-
-        let now = env.ledger().timestamp();
-        let mut prev_due = 0u64;
-        for (i, due_date) in milestone_due_dates.iter().enumerate() {
-            if due_date <= now {
-                return Err(Error::DeadlineInPast);
-            }
-            if i > 0 && due_date <= prev_due {
-                return Err(Error::InvalidMilestones);
-            }
-            if due_date > deadline {
-                return Err(Error::InvalidMilestones);
-            }
-            prev_due = due_date;
-        }
+        Self::validate_milestone_due_dates(&env, deadline, &milestone_due_dates)?;
 
         let id = Self::create_campaign(
             env.clone(),
@@ -3757,6 +3742,30 @@ impl Aidline {
         } else {
             Err(Error::Unauthorized)
         }
+    }
+
+    /// Validates that `milestone_due_dates` are strictly in the future,
+    /// monotonically increasing, and do not exceed `deadline`.
+    fn validate_milestone_due_dates(
+        env: &Env,
+        deadline: u64,
+        milestone_due_dates: &Vec<u64>,
+    ) -> Result<(), Error> {
+        let now = env.ledger().timestamp();
+        let mut prev_due = 0u64;
+        for (i, due_date) in milestone_due_dates.iter().enumerate() {
+            if due_date <= now {
+                return Err(Error::DeadlineInPast);
+            }
+            if i > 0 && due_date <= prev_due {
+                return Err(Error::InvalidMilestones);
+            }
+            if due_date > deadline {
+                return Err(Error::InvalidMilestones);
+            }
+            prev_due = due_date;
+        }
+        Ok(())
     }
 
     /// Validates that `milestones` contains between 1 and [`MAX_MILESTONES`]
