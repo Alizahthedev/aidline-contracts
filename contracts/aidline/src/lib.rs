@@ -1624,8 +1624,19 @@ impl Aidline {
                 return Err(Error::NothingToRefund);
             }
             storage::set_block_vote(&env, campaign_id, pending.nonce, &caller);
-            pending.block_weight += weight;
-            if pending.block_weight * 10_000 >= campaign.raised * BLOCK_QUORUM_BPS {
+            pending.block_weight = pending
+                .block_weight
+                .checked_add(weight)
+                .ok_or(Error::InvalidAmount)?;
+            let lhs = pending
+                .block_weight
+                .checked_mul(BPS_DENOM)
+                .ok_or(Error::InvalidAmount)?;
+            let rhs = campaign
+                .raised
+                .checked_mul(BLOCK_QUORUM_BPS)
+                .ok_or(Error::InvalidAmount)?;
+            if lhs >= rhs {
                 true
             } else {
                 storage::save_pending_approval(&env, campaign_id, &pending);
@@ -3930,7 +3941,15 @@ impl Aidline {
             return Err(Error::NotStalled);
         }
         let votes = storage::cancel_vote_total(env, campaign.id);
-        if votes <= 0 || votes * 10_000 < campaign.raised * CANCEL_VOTE_BPS {
+        if votes <= 0 {
+            return Err(Error::VoteThresholdNotReached);
+        }
+        let lhs = votes.checked_mul(BPS_DENOM).ok_or(Error::InvalidAmount)?;
+        let rhs = campaign
+            .raised
+            .checked_mul(CANCEL_VOTE_BPS)
+            .ok_or(Error::InvalidAmount)?;
+        if lhs < rhs {
             return Err(Error::VoteThresholdNotReached);
         }
 

@@ -139,3 +139,29 @@ fn cancelling_by_vote_releases_the_verifiers_bond_lock() {
     assert!(s.client.vote_cancel(&donor, &id));
     assert_eq!(s.client.withdraw_bond(&v), 400);
 }
+
+#[test]
+fn cancel_by_vote_returns_invalid_amount_on_quorum_overflow() {
+    let s = Setup::new();
+    let huge = i128::MAX / 10_000 + 1;
+    let id = s.client.create_campaign(
+        &s.creator,
+        &s.beneficiary,
+        &s.verifier,
+        &s.token.address,
+        &CampaignKind::Emergency,
+        &String::from_str(&s.env, "ipfs://overflow-cancel"),
+        &(s.env.ledger().timestamp() + 30 * DAY),
+        &vec![&s.env, huge],
+    );
+    let donor = s.donor(huge);
+    s.client.donate(&donor, &id, &huge);
+
+    // Record the vote before the stall period, then execute after stalling.
+    assert!(!s.client.vote_cancel(&donor, &id));
+    jump(&s, STALL_PERIOD);
+    assert_eq!(
+        s.client.try_execute_vote_cancel(&id),
+        Err(Ok(Error::InvalidAmount))
+    );
+}

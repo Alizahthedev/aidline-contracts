@@ -220,3 +220,28 @@ fn blocking_clears_the_proof_uris_so_a_reproposal_starts_clean() {
     assert_eq!(proofs.len(), 1);
     assert_eq!(proofs.get(0).unwrap(), good);
 }
+
+#[test]
+fn block_milestone_returns_invalid_amount_on_quorum_overflow() {
+    let s = Setup::new();
+    let huge = i128::MAX / 10_000 + 1;
+    let id = s.client.create_campaign_challenge_window(
+        &s.creator,
+        &s.beneficiary,
+        &s.verifier,
+        &s.token.address,
+        &CampaignKind::Emergency,
+        &String::from_str(&s.env, "ipfs://overflow-block"),
+        &(s.env.ledger().timestamp() + 30 * DAY),
+        &vec![&s.env, huge],
+        &WINDOW,
+    );
+    let donor = s.donor(huge);
+    s.client.donate(&donor, &id, &huge);
+    s.client.approve_milestone(&id, &s.proof());
+
+    assert_eq!(
+        s.client.try_block_milestone(&donor, &id),
+        Err(Ok(Error::InvalidAmount))
+    );
+}
