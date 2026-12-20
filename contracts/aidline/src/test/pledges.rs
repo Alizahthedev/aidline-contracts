@@ -536,3 +536,42 @@ fn get_active_pledges_for_campaign_filters_cancelled_and_exhausted_pledges() {
     // Exhausted pledges are excluded
     assert_eq!(s.client.get_active_pledges_for_campaign(&id1).len(), 0);
 }
+
+#[test]
+fn test_pull_pledges_across_ten_pledges() {
+    let s = Setup::new();
+    let id = s.client.create_campaign(
+        &s.creator,
+        &s.beneficiary,
+        &s.verifier,
+        &s.token.address,
+        &CampaignKind::Emergency,
+        &String::from_str(&s.env, "ipfs://ten-pledges"),
+        &(s.env.ledger().timestamp() + 30 * DAY),
+        &vec![&s.env, 1_000],
+    );
+
+    let expiry = s.env.ledger().sequence() + 1_000;
+    let mut pledge_ids = soroban_sdk::Vec::new(&s.env);
+    for _ in 0..10 {
+        let pledger = s.donor(100);
+        s.token
+            .approve(&pledger, &s.client.address, &100, &expiry);
+        let pid = s.client.create_pledge(&pledger, &id, &100);
+        pledge_ids.push_back(pid);
+    }
+
+    assert_eq!(s.client.approve_milestone(&id, &s.proof()), 1_000);
+    assert_eq!(s.token.balance(&s.beneficiary), 1_000);
+
+    let campaign = s.client.get_campaign(&id);
+    assert_eq!(campaign.raised, 1_000);
+    assert_eq!(campaign.released, 1_000);
+    assert_eq!(campaign.status, CampaignStatus::Completed);
+    assert_eq!(s.client.get_active_pledges_for_campaign(&id).len(), 0);
+    for pid in pledge_ids.iter() {
+        let p = s.client.get_pledge(&pid).unwrap();
+        assert_eq!(p.pulled_amount, 100);
+        assert!(!p.active);
+    }
+}
