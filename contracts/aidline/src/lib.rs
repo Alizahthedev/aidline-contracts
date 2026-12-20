@@ -2780,7 +2780,10 @@ impl Aidline {
             None
         };
         let fee = if fee_bps > 0 && treasury.is_some() {
-            let raw_fee = milestone_amount.checked_mul(fee_bps as i128).unwrap_or(0) / BPS_DENOM;
+            let raw_fee = milestone_amount
+                .checked_mul(fee_bps as i128)
+                .ok_or(Error::InvalidAmount)?
+                / BPS_DENOM;
             raw_fee.min(remaining)
         } else {
             0
