@@ -543,9 +543,8 @@ impl Aidline {
     ///   contract address itself.
     /// - [`Error::TokenTransferFailed`]: transferring the surplus dust to `to`
     ///   failed.
-    pub fn sweep_dust(env: Env, to: Address) -> Result<i128, Error> {
-        Self::ensure_current_schema(&env)?;
     pub fn sweep_dust(env: Env, token: Address, to: Address) -> Result<i128, Error> {
+        Self::ensure_current_schema(&env)?;
         storage::admin(&env)?.require_auth();
         storage::bump_instance(&env);
         if to == env.current_contract_address() {
@@ -3935,22 +3934,10 @@ impl Aidline {
             return Err(Error::VoteThresholdNotReached);
         }
 
-        campaign.status = CampaignStatus::Cancelled;
-        storage::set_campaign_status(env, campaign.id, campaign.status);
-        storage::remove_milestone_due_dates(env, campaign.id);
-        Self::settle_streams(env, campaign);
-        storage::save_campaign(env, campaign);
-        Self::close_verifier_assignments(env, &campaign.verifiers);
         let caller = cancelled_by
             .cloned()
             .unwrap_or_else(|| env.current_contract_address());
-        let unreleased_amount = campaign.raised.saturating_sub(campaign.released);
-        CampaignCancelled {
-            campaign_id: campaign.id,
-            caller,
-            unreleased_amount,
-        }
-        .publish(env);
+        Self::cancel_campaign_state(env, campaign, Some(&caller));
         Ok(())
     }
 

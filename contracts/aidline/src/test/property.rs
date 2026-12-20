@@ -592,7 +592,7 @@ proptest! {
         let expiry = s.env.ledger().sequence() + 1_000;
         let milestone = 300i128;
 
-        let mut pledges = Vec::new();
+        let mut pledges = std::vec::Vec::new();
         for (index, &amount) in pledged.iter().enumerate() {
             let pledgor = s.donor(amount);
             s.token.approve(&pledgor, &s.client.address, &amount, &expiry);

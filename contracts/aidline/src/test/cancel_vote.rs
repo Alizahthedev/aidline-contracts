@@ -139,3 +139,17 @@ fn cancelling_by_vote_releases_the_verifiers_bond_lock() {
     assert!(s.client.vote_cancel(&donor, &id));
     assert_eq!(s.client.withdraw_bond(&v), 400);
 }
+
+#[test]
+fn execute_vote_cancel_increments_verifier_campaigns_cancelled() {
+    let s = Setup::new();
+    let (id, a, _b) = funded(&s);
+
+    assert_eq!(s.client.verifier_stats(&s.verifier).campaigns_cancelled, 0);
+    assert!(!s.client.vote_cancel(&a, &id));
+
+    jump(&s, STALL_PERIOD);
+    s.client.execute_vote_cancel(&id);
+    assert_eq!(s.client.get_campaign(&id).status, CampaignStatus::Cancelled);
+    assert_eq!(s.client.verifier_stats(&s.verifier).campaigns_cancelled, 1);
+}
