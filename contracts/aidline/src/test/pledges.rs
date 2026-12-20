@@ -536,3 +536,43 @@ fn get_active_pledges_for_campaign_filters_cancelled_and_exhausted_pledges() {
     // Exhausted pledges are excluded
     assert_eq!(s.client.get_active_pledges_for_campaign(&id1).len(), 0);
 }
+
+#[test]
+fn multi_pledge_pull_settles_proportionally_with_id_iteration() {
+    let s = Setup::new();
+    let id = s.campaign(); // milestones: [300, 300, 400]
+    let expiry = s.env.ledger().sequence() + 1_000;
+
+    let d1 = s.donor(500);
+    let d2 = s.donor(500);
+    let d3 = s.donor(500);
+    let d_cancelled = s.donor(500);
+
+    s.token.approve(&d1, &s.client.address, &300, &expiry);
+    s.token.approve(&d2, &s.client.address, &200, &expiry);
+    s.token.approve(&d3, &s.client.address, &100, &expiry);
+    s.token
+        .approve(&d_cancelled, &s.client.address, &400, &expiry);
+
+    let pid1 = s.client.create_pledge(&d1, &id, &300);
+    let pid2 = s.client.create_pledge(&d2, &id, &200);
+    let pid3 = s.client.create_pledge(&d3, &id, &100);
+    let pid_c = s.client.create_pledge(&d_cancelled, &id, &400);
+    s.client.cancel_pledge(&d_cancelled, &pid_c);
+
+    // Milestone 0 needs 300 from total_remaining = 600 (300 + 200 + 100):
+    // shares are 150, 100, 50 respectively.
+    s.env.cost_estimate().budget().reset_default();
+    s.client.approve_milestone(&id, &s.proof());
+    let cpu = s.env.cost_estimate().budget().cpu_instruction_cost();
+    let mem = s.env.cost_estimate().budget().memory_bytes_cost();
+    assert!(cpu > 0);
+    assert!(mem > 0);
+
+    assert_eq!(s.client.get_pledge(&pid1).unwrap().pulled_amount, 150);
+    assert_eq!(s.client.get_pledge(&pid2).unwrap().pulled_amount, 100);
+    assert_eq!(s.client.get_pledge(&pid3).unwrap().pulled_amount, 50);
+    assert_eq!(s.client.get_pledge(&pid_c).unwrap().pulled_amount, 0);
+    assert_eq!(s.token.balance(&s.beneficiary), 300);
+    assert_eq!(s.client.get_campaign(&id).raised, 300);
+}

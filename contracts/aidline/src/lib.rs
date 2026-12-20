@@ -4050,39 +4050,41 @@ impl Aidline {
         let tok = token::Client::new(env, &campaign.token);
         let contract_addr = env.current_contract_address();
 
-        // Phase 1: gather active pledges for this campaign.
-        let mut active_pledges: Vec<Pledge> = Vec::new(env);
+        // Phase 1: gather active pledge IDs for this campaign.
         let mut total_remaining: i128 = 0;
         // Only this campaign's own pledge ids are read (#125). Pledges that are
         // cancelled or fully pulled are dropped from the list so it stays short.
         let pledge_ids = storage::campaign_pledges(env, campaign_id);
-        let mut still_open: Vec<u64> = Vec::new(env);
+        let mut active_pledge_ids: Vec<u64> = Vec::new(env);
         for pledge_id in pledge_ids.iter() {
             if let Some(p) = storage::pledge(env, pledge_id)
                 && p.active
                 && p.pulled_amount < p.pledged_amount
             {
                 total_remaining += p.pledged_amount - p.pulled_amount;
-                still_open.push_back(pledge_id);
-                active_pledges.push_back(p);
+                active_pledge_ids.push_back(pledge_id);
             }
         }
-        if still_open.len() != pledge_ids.len() {
-            storage::save_campaign_pledges(env, campaign_id, &still_open);
+        if active_pledge_ids.len() != pledge_ids.len() {
+            storage::save_campaign_pledges(env, campaign_id, &active_pledge_ids);
         }
-        if total_remaining == 0 || active_pledges.is_empty() {
+        if total_remaining == 0 || active_pledge_ids.is_empty() {
             return 0;
         }
 
-        // Phase 2: pull proportionally toward `needed`.
+        // Phase 2: pull proportionally toward `needed`, loading each pledge on demand.
         let mut total_pulled: i128 = 0;
 
-        for mut pledge in active_pledges.iter() {
+        for pledge_id in active_pledge_ids.iter() {
             // Pulled pledges count towards `raised`, which must never pass the goal.
             let headroom = campaign.goal.saturating_sub(campaign.raised);
             if headroom <= 0 {
                 break;
             }
+
+            let Some(mut pledge) = storage::pledge(env, pledge_id) else {
+                continue;
+            };
 
             let pledge_remaining = pledge.pledged_amount - pledge.pulled_amount;
 
