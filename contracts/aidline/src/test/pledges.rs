@@ -555,8 +555,7 @@ fn test_pull_pledges_across_ten_pledges() {
     let mut pledge_ids = soroban_sdk::Vec::new(&s.env);
     for _ in 0..10 {
         let pledger = s.donor(100);
-        s.token
-            .approve(&pledger, &s.client.address, &100, &expiry);
+        s.token.approve(&pledger, &s.client.address, &100, &expiry);
         let pid = s.client.create_pledge(&pledger, &id, &100);
         pledge_ids.push_back(pid);
     }

@@ -1034,8 +1034,7 @@ fn test_approve_milestone_single_campaign_write_and_atomic_rollback() {
     // and rolls back atomically.
     let pledgor = s.donor(400);
     let expiry = s.env.ledger().sequence() + 1_000;
-    s.token
-        .approve(&pledgor, &s.client.address, &400, &expiry);
+    s.token.approve(&pledgor, &s.client.address, &400, &expiry);
     let pid = s.client.create_pledge(&pledgor, &id, &400);
 
     assert_eq!(
