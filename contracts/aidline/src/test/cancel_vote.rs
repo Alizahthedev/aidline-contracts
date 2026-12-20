@@ -190,3 +190,59 @@ fn rollover_refund_refreshes_active_cancel_vote_weight() {
     s.client.withdraw_cancel_vote(&donor, &to_id);
     assert_eq!(s.client.cancel_vote_weight(&to_id), 0);
 }
+
+#[test]
+fn sponsor_matched_balance_cannot_vote_cancel_or_block_milestone() {
+    let s = Setup::new();
+    let id = s.client.create_campaign_challenge_window(
+        &s.creator,
+        &s.beneficiary,
+        &s.verifier,
+        &s.token.address,
+        &CampaignKind::Emergency,
+        &String::from_str(&s.env, "ipfs://sponsor-vote"),
+        &(s.env.ledger().timestamp() + 30 * DAY),
+        &vec![&s.env, 300, 300, 400],
+        &(2 * DAY),
+    );
+    let donor = s.donor(500);
+    let sponsor = s.donor(1_000_000);
+
+    s.client
+        .deposit_sponsor_pool(&sponsor, &id, &10_000, &1_000_000);
+    s.client.donate(&donor, &id, &500);
+    assert_eq!(s.client.apply_matching(&sponsor, &id, &donor, &500), 500);
+
+    assert_eq!(
+        s.client.try_vote_cancel(&sponsor, &id),
+        Err(Ok(Error::NothingToRefund))
+    );
+
+    s.client.approve_milestone(&id, &s.proof());
+    assert_eq!(
+        s.client.try_block_milestone(&sponsor, &id),
+        Err(Ok(Error::NothingToRefund))
+    );
+}
+
+#[test]
+fn sponsor_who_also_donates_votes_only_up_to_direct_donation_and_keeps_refund() {
+    let s = Setup::new();
+    let id = s.campaign();
+    let donor = s.donor(300);
+    let sponsor = s.donor(1_000_200);
+
+    s.client
+        .deposit_sponsor_pool(&sponsor, &id, &10_000, &1_000_000);
+    s.client.donate(&donor, &id, &300);
+    assert_eq!(s.client.apply_matching(&sponsor, &id, &donor, &300), 300);
+    s.client.donate(&sponsor, &id, &200);
+
+    // Sponsor has 300 matched + 200 direct = 500 total contribution,
+    // but only 200 direct donation counts toward governance voting.
+    assert!(!s.client.vote_cancel(&sponsor, &id));
+    assert_eq!(s.client.cancel_vote_weight(&id), 200);
+
+    s.client.cancel_campaign(&s.creator, &id);
+    assert_eq!(s.client.refund(&sponsor, &id), 500);
+}

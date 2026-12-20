@@ -1619,7 +1619,7 @@ impl Aidline {
             if storage::has_block_vote(&env, campaign_id, pending.nonce, &caller) {
                 return Err(Error::AlreadyChallenged);
             }
-            let weight = storage::contribution(&env, campaign_id, &caller);
+            let weight = Self::donor_voting_weight(&env, campaign_id, &caller);
             if weight <= 0 {
                 return Err(Error::NothingToRefund);
             }
@@ -2317,7 +2317,7 @@ impl Aidline {
         if storage::cancel_vote(&env, campaign_id, &donor) > 0 {
             return Err(Error::AlreadyVoted);
         }
-        let weight = storage::contribution(&env, campaign_id, &donor);
+        let weight = Self::donor_voting_weight(&env, campaign_id, &donor);
         if weight <= 0 {
             return Err(Error::NothingToRefund);
         }
@@ -3955,6 +3955,17 @@ impl Aidline {
             let total = storage::cancel_vote_total(env, campaign_id) + delta;
             storage::set_cancel_vote_total(env, campaign_id, total);
         }
+    }
+
+    /// Returns a caller's direct donor contribution eligible for governance
+    /// voting (`vote_cancel` and `block_milestone`), excluding any sponsor
+    /// matching pool funds credited for pro-rata refund accounting.
+    fn donor_voting_weight(env: &Env, campaign_id: u64, caller: &Address) -> i128 {
+        let total_contribution = storage::contribution(env, campaign_id, caller);
+        let sponsor_matched = storage::sponsor_pool(env, campaign_id, caller)
+            .map(|pool| pool.matched)
+            .unwrap_or(0);
+        total_contribution.saturating_sub(sponsor_matched)
     }
 
     /// How much of `stream` has vested at the current ledger time.
