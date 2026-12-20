@@ -195,3 +195,4 @@ mod ttl;
 mod upgrade;
 mod verifier_reassignment;
 mod verifier_stats;
+mod views;

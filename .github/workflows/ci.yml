@@ -36,6 +36,15 @@ jobs:
           stellar --version
       - name: Build WASM
         run: stellar contract build
+      - name: Check WASM size budget
+        # Deploy fees and load costs scale with byte size: keep aidline.wasm under 200 KB.
+        run: |
+          size=$(wc -c < target/wasm32v1-none/release/aidline.wasm)
+          echo "aidline.wasm: $size bytes (budget 204800)"
+          if [ "$size" -ge 204800 ]; then
+            echo "error: aidline.wasm ($size bytes) exceeds the 200 KB budget" >&2
+            exit 1
+          fi
       - name: Record WASM hash
         run: |
           WASM=target/wasm32v1-none/release/aidline.wasm

@@ -59,7 +59,7 @@ impl Event for MilestoneReleased {
             self.amount,
             self.fee,
             self.net_transferred,
-            self.proof_uri.clone(),
+            &self.proof_uri,
             self.cumulative_released,
             self.is_completed,
         )

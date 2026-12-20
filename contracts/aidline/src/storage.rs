@@ -403,6 +403,24 @@ pub fn set_contribution(env: &Env, id: u64, donor: &Address, amount: i128) {
     }
 }
 
+/// Adds `delta` to `donor`'s contribution for `campaign_id`.
+///
+/// Builds the `DataKey` once and reuses it for both the read and the write,
+/// so a read-modify-write path performs a single `Address` clone instead of
+/// the two that separate [`contribution`] and [`set_contribution`] calls each
+/// perform.
+pub fn add_contribution(env: &Env, id: u64, donor: &Address, delta: i128) {
+    let key = DataKey::Contribution(id, donor.clone());
+    let previous: i128 = env.storage().persistent().get(&key).unwrap_or(0);
+    let updated = previous + delta;
+    if updated <= 0 {
+        env.storage().persistent().remove(&key);
+    } else {
+        env.storage().persistent().set(&key, &updated);
+        bump(env, &key);
+    }
+}
+
 pub fn unmatched_donation(env: &Env, id: u64, donor: &Address) -> i128 {
     let key = DataKey::UnmatchedDonation(id, donor.clone());
     env.storage().persistent().get(&key).unwrap_or(0)

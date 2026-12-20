@@ -1859,8 +1859,7 @@ impl Aidline {
             .checked_add(accepted)
             .ok_or(Error::InvalidAmount)?;
         storage::save_campaign(&env, &campaign);
-        let previous = storage::contribution(&env, campaign_id, &donor);
-        storage::set_contribution(&env, campaign_id, &donor, previous + accepted);
+        storage::add_contribution(&env, campaign_id, &donor, accepted);
         let unmatched = storage::unmatched_donation(&env, campaign_id, &donor);
         storage::set_unmatched_donation(&env, campaign_id, &donor, unmatched + accepted);
         storage::add_campaign_donor(&env, campaign_id, &donor);
@@ -2054,8 +2053,7 @@ impl Aidline {
         campaign.raised += matched_amount;
         storage::save_campaign(&env, &campaign);
 
-        let prev = storage::contribution(&env, campaign_id, &sponsor);
-        storage::set_contribution(&env, campaign_id, &sponsor, prev + matched_amount);
+        storage::add_contribution(&env, campaign_id, &sponsor, matched_amount);
         storage::add_campaign_donor(&env, campaign_id, &sponsor);
         Self::sync_token_obligation(&env, &campaign, obligation_before);
 
@@ -3131,8 +3129,7 @@ impl Aidline {
 
         target.raised += amount;
         storage::save_campaign(&env, &target);
-        let previous = storage::contribution(&env, to_campaign, &donor);
-        storage::set_contribution(&env, to_campaign, &donor, previous + amount);
+        storage::add_contribution(&env, to_campaign, &donor, amount);
         let unmatched = storage::unmatched_donation(&env, to_campaign, &donor);
         storage::set_unmatched_donation(&env, to_campaign, &donor, unmatched + amount);
         storage::add_campaign_donor(&env, to_campaign, &donor);
@@ -4174,8 +4171,7 @@ impl Aidline {
             storage::save_pledge(env, &pledge);
 
             // Record as contribution so donor shares in refunds.
-            let prev = storage::contribution(env, campaign_id, &pledge.donor);
-            storage::set_contribution(env, campaign_id, &pledge.donor, prev + pull);
+            storage::add_contribution(env, campaign_id, &pledge.donor, pull);
             storage::add_campaign_donor(env, campaign_id, &pledge.donor);
 
             // Increase campaign.raised.
