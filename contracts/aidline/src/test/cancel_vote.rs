@@ -153,3 +153,40 @@ fn execute_vote_cancel_increments_verifier_campaigns_cancelled() {
     assert_eq!(s.client.get_campaign(&id).status, CampaignStatus::Cancelled);
     assert_eq!(s.client.verifier_stats(&s.verifier).campaigns_cancelled, 1);
 }
+
+#[test]
+fn additional_donation_refreshes_active_cancel_vote_weight() {
+    let s = Setup::new();
+    let id = s.campaign();
+    let donor = s.donor(500);
+    s.client.donate(&donor, &id, &100);
+
+    assert!(!s.client.vote_cancel(&donor, &id));
+    assert_eq!(s.client.cancel_vote_weight(&id), 100);
+
+    s.client.donate(&donor, &id, &400);
+    assert_eq!(s.client.cancel_vote_weight(&id), 500);
+
+    s.client.withdraw_cancel_vote(&donor, &id);
+    assert_eq!(s.client.cancel_vote_weight(&id), 0);
+}
+
+#[test]
+fn rollover_refund_refreshes_active_cancel_vote_weight() {
+    let s = Setup::new();
+    let from_id = s.campaign();
+    let to_id = s.campaign();
+    let donor = s.donor(500);
+
+    s.client.donate(&donor, &from_id, &400);
+    s.client.donate(&donor, &to_id, &100);
+    assert!(!s.client.vote_cancel(&donor, &to_id));
+    assert_eq!(s.client.cancel_vote_weight(&to_id), 100);
+
+    s.client.cancel_campaign(&s.creator, &from_id);
+    assert_eq!(s.client.rollover_refund(&donor, &from_id, &to_id), 400);
+    assert_eq!(s.client.cancel_vote_weight(&to_id), 500);
+
+    s.client.withdraw_cancel_vote(&donor, &to_id);
+    assert_eq!(s.client.cancel_vote_weight(&to_id), 0);
+}

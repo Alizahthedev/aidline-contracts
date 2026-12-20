@@ -1859,6 +1859,7 @@ impl Aidline {
             .ok_or(Error::InvalidAmount)?;
         storage::save_campaign(&env, &campaign);
         storage::add_contribution(&env, campaign_id, &donor, accepted);
+        Self::sync_active_cancel_vote(&env, campaign_id, &donor, accepted);
         let unmatched = storage::unmatched_donation(&env, campaign_id, &donor);
         storage::set_unmatched_donation(&env, campaign_id, &donor, unmatched + accepted);
         storage::add_campaign_donor(&env, campaign_id, &donor);
@@ -3129,6 +3130,7 @@ impl Aidline {
         target.raised += amount;
         storage::save_campaign(&env, &target);
         storage::add_contribution(&env, to_campaign, &donor, amount);
+        Self::sync_active_cancel_vote(&env, to_campaign, &donor, amount);
         let unmatched = storage::unmatched_donation(&env, to_campaign, &donor);
         storage::set_unmatched_donation(&env, to_campaign, &donor, unmatched + amount);
         storage::add_campaign_donor(&env, to_campaign, &donor);
@@ -3939,6 +3941,20 @@ impl Aidline {
             .unwrap_or_else(|| env.current_contract_address());
         Self::cancel_campaign_state(env, campaign, Some(&caller));
         Ok(())
+    }
+
+    /// Keeps a donor's active cancel vote and the campaign's total cancel-vote
+    /// weight synchronized when the donor adds more funds to the campaign.
+    fn sync_active_cancel_vote(env: &Env, campaign_id: u64, donor: &Address, delta: i128) {
+        if delta <= 0 {
+            return;
+        }
+        let current_vote = storage::cancel_vote(env, campaign_id, donor);
+        if current_vote > 0 {
+            storage::set_cancel_vote(env, campaign_id, donor, current_vote + delta);
+            let total = storage::cancel_vote_total(env, campaign_id) + delta;
+            storage::set_cancel_vote_total(env, campaign_id, total);
+        }
     }
 
     /// How much of `stream` has vested at the current ledger time.
