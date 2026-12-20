@@ -543,9 +543,8 @@ impl Aidline {
     ///   contract address itself.
     /// - [`Error::TokenTransferFailed`]: transferring the surplus dust to `to`
     ///   failed.
-    pub fn sweep_dust(env: Env, to: Address) -> Result<i128, Error> {
-        Self::ensure_current_schema(&env)?;
     pub fn sweep_dust(env: Env, token: Address, to: Address) -> Result<i128, Error> {
+        Self::ensure_current_schema(&env)?;
         storage::admin(&env)?.require_auth();
         storage::bump_instance(&env);
         if to == env.current_contract_address() {
