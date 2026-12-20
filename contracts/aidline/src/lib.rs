@@ -2004,6 +2004,9 @@ impl Aidline {
         donation_amount: i128,
     ) -> Result<i128, Error> {
         Self::ensure_current_schema(&env)?;
+        if storage::is_paused(&env) {
+            return Err(Error::Paused);
+        }
         if donation_amount <= 0 {
             return Err(Error::InvalidAmount);
         }
@@ -2171,6 +2174,9 @@ impl Aidline {
     ) -> Result<u64, Error> {
         Self::ensure_current_schema(&env)?;
         donor.require_auth();
+        if storage::is_paused(&env) {
+            return Err(Error::Paused);
+        }
 
         if pledged_amount <= 0 {
             return Err(Error::InvalidPledge);
@@ -2277,6 +2283,9 @@ impl Aidline {
         Self::ensure_current_schema(&env)?;
         let campaign = storage::campaign(&env, campaign_id)?;
         campaign.beneficiary.require_auth();
+        if storage::is_paused(&env) {
+            return Err(Error::Paused);
+        }
         let obligation_before = Self::campaign_obligation(&env, &campaign);
 
         let mut claimable: i128 = 0;
@@ -3287,6 +3296,9 @@ impl Aidline {
     /// - [`Error::ActionExpired`]: the grace period has passed.
     pub fn execute_action(env: Env, action_id: u64) -> Result<(), Error> {
         Self::ensure_current_schema(&env)?;
+        if storage::is_paused(&env) {
+            return Err(Error::Paused);
+        }
         let queued = storage::queued_action(&env, action_id).ok_or(Error::ActionNotFound)?;
         let now = env.ledger().timestamp();
         if now < queued.eta {
