@@ -1047,7 +1047,7 @@ impl Aidline {
         milestones: Vec<i128>,
     ) -> Result<u64, Error> {
         let mut verifiers = Vec::new(&env);
-        verifiers.push_back(verifier.clone());
+        verifiers.push_back(verifier);
         Self::create_multisig_campaign_inner(
             env,
             creator,
@@ -1086,7 +1086,7 @@ impl Aidline {
         min_donation: i128,
     ) -> Result<u64, Error> {
         let mut verifiers = Vec::new(&env);
-        verifiers.push_back(verifier.clone());
+        verifiers.push_back(verifier);
         Self::create_multisig_campaign_inner(
             env,
             creator,
@@ -1123,7 +1123,7 @@ impl Aidline {
         approval_cooldown: u64,
     ) -> Result<u64, Error> {
         let mut verifiers = Vec::new(&env);
-        verifiers.push_back(verifier.clone());
+        verifiers.push_back(verifier);
         Self::create_multisig_campaign_inner(
             env,
             creator,
@@ -1310,21 +1310,7 @@ impl Aidline {
             return Err(Error::InvalidMilestones);
         }
         Self::validate_milestones(&milestones)?;
-
-        let now = env.ledger().timestamp();
-        let mut prev_due = 0u64;
-        for (i, due_date) in milestone_due_dates.iter().enumerate() {
-            if due_date <= now {
-                return Err(Error::DeadlineInPast);
-            }
-            if i > 0 && due_date <= prev_due {
-                return Err(Error::InvalidMilestones);
-            }
-            if due_date > deadline {
-                return Err(Error::InvalidMilestones);
-            }
-            prev_due = due_date;
-        }
+        Self::validate_milestone_due_dates(&env, deadline, &milestone_due_dates)?;
 
         let id = Self::create_campaign(
             env.clone(),
@@ -3822,6 +3808,30 @@ impl Aidline {
         }
     }
 
+    /// Validates that `milestone_due_dates` are strictly in the future,
+    /// monotonically increasing, and do not exceed `deadline`.
+    fn validate_milestone_due_dates(
+        env: &Env,
+        deadline: u64,
+        milestone_due_dates: &Vec<u64>,
+    ) -> Result<(), Error> {
+        let now = env.ledger().timestamp();
+        let mut prev_due = 0u64;
+        for (i, due_date) in milestone_due_dates.iter().enumerate() {
+            if due_date <= now {
+                return Err(Error::DeadlineInPast);
+            }
+            if i > 0 && due_date <= prev_due {
+                return Err(Error::InvalidMilestones);
+            }
+            if due_date > deadline {
+                return Err(Error::InvalidMilestones);
+            }
+            prev_due = due_date;
+        }
+        Ok(())
+    }
+
     /// Validates that `milestones` contains between 1 and [`MAX_MILESTONES`]
     /// strictly positive amounts and returns their checked sum.
     fn validate_milestones(milestones: &Vec<i128>) -> Result<i128, Error> {
@@ -4112,39 +4122,41 @@ impl Aidline {
         let tok = token::Client::new(env, &campaign.token);
         let contract_addr = env.current_contract_address();
 
-        // Phase 1: gather active pledges for this campaign.
-        let mut active_pledges: Vec<Pledge> = Vec::new(env);
+        // Phase 1: gather active pledge IDs for this campaign.
         let mut total_remaining: i128 = 0;
         // Only this campaign's own pledge ids are read (#125). Pledges that are
         // cancelled or fully pulled are dropped from the list so it stays short.
         let pledge_ids = storage::campaign_pledges(env, campaign_id);
-        let mut still_open: Vec<u64> = Vec::new(env);
+        let mut active_pledge_ids: Vec<u64> = Vec::new(env);
         for pledge_id in pledge_ids.iter() {
             if let Some(p) = storage::pledge(env, pledge_id)
                 && p.active
                 && p.pulled_amount < p.pledged_amount
             {
                 total_remaining += p.pledged_amount - p.pulled_amount;
-                still_open.push_back(pledge_id);
-                active_pledges.push_back(p);
+                active_pledge_ids.push_back(pledge_id);
             }
         }
-        if still_open.len() != pledge_ids.len() {
-            storage::save_campaign_pledges(env, campaign_id, &still_open);
+        if active_pledge_ids.len() != pledge_ids.len() {
+            storage::save_campaign_pledges(env, campaign_id, &active_pledge_ids);
         }
-        if total_remaining == 0 || active_pledges.is_empty() {
+        if total_remaining == 0 || active_pledge_ids.is_empty() {
             return 0;
         }
 
-        // Phase 2: pull proportionally toward `needed`.
+        // Phase 2: pull proportionally toward `needed`, loading each pledge on demand.
         let mut total_pulled: i128 = 0;
 
-        for mut pledge in active_pledges.iter() {
+        for pledge_id in active_pledge_ids.iter() {
             // Pulled pledges count towards `raised`, which must never pass the goal.
             let headroom = campaign.goal.saturating_sub(campaign.raised);
             if headroom <= 0 {
                 break;
             }
+
+            let Some(mut pledge) = storage::pledge(env, pledge_id) else {
+                continue;
+            };
 
             let pledge_remaining = pledge.pledged_amount - pledge.pulled_amount;
 
