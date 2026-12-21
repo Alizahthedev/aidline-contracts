@@ -214,8 +214,8 @@ fn emergency_fast_track_cap_overflow_returns_invalid_amount() {
 fn emergency_fast_track_deducts_platform_fee_when_advance_equals_milestone_zero() {
     let s = Setup::new();
     let treasury = Address::generate(&s.env);
-    s.client.set_platform_fee(&200); // 2%
     s.client.set_treasury(&treasury);
+    s.client.set_platform_fee(&200); // 2%
 
     let id = s.client.create_campaign(
         &s.creator,
@@ -247,8 +247,8 @@ fn emergency_fast_track_deducts_platform_fee_when_advance_equals_milestone_zero(
 fn emergency_fast_track_and_milestone_zero_total_fee_matches_normal_release() {
     let s = Setup::new();
     let treasury = Address::generate(&s.env);
-    s.client.set_platform_fee(&200); // 2%
     s.client.set_treasury(&treasury);
+    s.client.set_platform_fee(&200); // 2%
 
     let id = s.campaign(); // goal 1000, milestones [300, 300, 400]
     let donor = s.donor(1_000);

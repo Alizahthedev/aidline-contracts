@@ -122,7 +122,7 @@ fn every_mutating_entry_point_refuses_to_run_while_a_migration_is_pending() {
     assert_pending!(s.client.try_slash_verifier(&s.admin, &s.verifier, &id, &100));
     assert_pending!(s.client.try_add_verifier(&s.admin, &outsider));
     assert_pending!(s.client.try_remove_verifier(&s.admin, &s.verifier));
-    assert_pending!(s.client.try_set_verifier_profile(&s.verifier, &uri));
+    assert_pending!(s.client.try_set_verifier_profile(&s.admin, &s.verifier, &uri));
     assert_pending!(s.client.try_cancel_pledge(&donor, &0));
 
     // Roles and admin configuration.

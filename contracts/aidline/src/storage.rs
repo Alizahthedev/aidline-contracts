@@ -253,6 +253,37 @@ pub fn set_verifier_profile(env: &Env, who: &Address, uri: &String) {
     env.storage().persistent().set(&key, uri);
     bump(env, &key);
 }
+/// Removes a verifier's stored profile URI (#336) so deregistered verifiers
+/// stop surfacing stale metadata through the verifier_profile view.
+pub fn remove_verifier_profile(env: &Env, who: &Address) {
+    let key = DataKey::VerifierProfile(who.clone());
+    env.storage().persistent().remove(&key);
+}
+/// Shifts due dates of milestones at or after `from_index` by `delta`
+/// seconds, clamped to `new_deadline`; earlier entries stay verbatim (#340).
+pub fn shift_remaining_milestone_due_dates(
+    env: &Env,
+    campaign_id: u64,
+    from_index: u32,
+    delta: u64,
+    new_deadline: u64,
+) {
+    let key = DataKey::MilestoneDueDates(campaign_id);
+    let Some(mut due_dates) = env.storage().persistent().get::<_, soroban_sdk::Vec<u64>>(&key)
+    else {
+        return;
+    };
+    let mut shifted = soroban_sdk::Vec::new(env);
+    for (index, due) in due_dates.iter().enumerate() {
+        if (index as u32) >= from_index {
+            shifted.push_back(due.saturating_add(delta).min(new_deadline));
+        } else {
+            shifted.push_back(due);
+        }
+    }
+    env.storage().persistent().set(&key, &shifted);
+    bump_until(env, &key, new_deadline);
+}
 
 pub fn campaign(env: &Env, id: u64) -> Result<Campaign, Error> {
     // Every campaign call passes through here, so this is what keeps the

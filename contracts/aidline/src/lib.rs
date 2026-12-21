@@ -250,6 +250,7 @@ impl Aidline {
         Self::require_role(&env, &caller, Role::VerifierManager)?;
         storage::bump_instance(&env);
         storage::set_verifier(&env, &verifier, false);
+        storage::remove_verifier_profile(&env, &verifier); // #336
 
         if let Some(mut bond) = storage::verifier_bond(&env, &verifier)
             && bond.status == BondStatus::Active
@@ -282,48 +283,43 @@ impl Aidline {
     /// - [`Error::Unauthorized`]: caller is not the admin.
     /// - [`Error::UriTooLong`]: `profile_uri` exceeds [`MAX_URI_LENGTH`] bytes.
     /// - [`Error::NotVerifier`]: `verifier` is not currently registered.
+    /// Sets an off-chain profile URI for a registered `verifier`.
+    ///
+    /// The admin or a [`Role::VerifierManager`] holder may call this (#335),
+    /// matching add_verifier/remove_verifier authorization so delegated
+    /// managers can complete verifier onboarding. `profile_uri` must not
+    /// exceed [`MAX_URI_LENGTH`] bytes and the verifier must be registered.
+    /// Emits [`VerifierProfileUpdated`].
+    ///
+    /// # Errors
+    /// - [`Error::Unauthorized`]: caller is neither admin nor
+    ///   [`Role::VerifierManager`].
+    /// - [`Error::UriTooLong`]: URI exceeds [`MAX_URI_LENGTH`].
+    /// - [`Error::NotVerifier`]: verifier is not currently registered.
     pub fn set_verifier_profile(
         env: Env,
+        caller: Address,
         verifier: Address,
         profile_uri: String,
     ) -> Result<(), Error> {
         Self::ensure_current_schema(&env)?;
-        storage::admin(&env)?.require_auth();
+        caller.require_auth();
+        let admin = storage::admin(&env)?;
+        if caller != admin && !storage::has_role(&env, Role::VerifierManager, &caller) {
+            return Err(Error::Unauthorized);
+        }
         storage::bump_instance(&env);
-
         if profile_uri.len() > MAX_URI_LENGTH {
             return Err(Error::UriTooLong);
         }
-
         if !storage::is_verifier(&env, &verifier) {
             return Err(Error::NotVerifier);
         }
-
         storage::set_verifier_profile(&env, &verifier, &profile_uri);
-
-        VerifierProfileUpdated {
-            verifier,
-            profile_uri,
-        }
-        .publish(&env);
-
+        VerifierProfileUpdated { verifier, profile_uri }.publish(&env);
         Ok(())
     }
 
-    /// Transfers admin control to `new_admin` in a single step.
-    ///
-    /// # Safety Warning (Deprecated Pattern)
-    /// Direct single-step transfer permanently overwrites the admin address
-    /// without verifying that `new_admin` can sign transactions. Prefer the
-    /// two-step transfer via [`nominate_admin`] (or [`propose_admin`]) and
-    /// [`accept_admin`] to avoid accidental irrevocable loss of admin control.
-    ///
-    /// Only the current admin may call this. Emits [`AdminChanged`] with
-    /// both the old and new admin addresses so indexers can track the change.
-    ///
-    /// # Errors
-    /// - [`Error::Unauthorized`]: caller is not the current admin (enforced
-    ///   via `require_auth` on the stored admin address).
     pub fn set_admin(env: Env, new_admin: Address) {
         let old_admin = Self::load_admin(&env);
         old_admin.require_auth();
@@ -520,6 +516,11 @@ impl Aidline {
         storage::bump_instance(&env);
         if fee_bps > MAX_PLATFORM_FEE_BPS {
             return Err(Error::InvalidAmount);
+        }
+        if fee_bps > 0 && storage::treasury(&env).is_none() {
+            // #341: non-zero fee without a treasury reads as a fee while
+            // release_milestone collects nothing.
+            return Err(Error::Unauthorized);
         }
         storage::set_platform_fee(&env, fee_bps);
         PlatformFeeUpdated { fee_bps }.publish(&env);
@@ -791,6 +792,7 @@ impl Aidline {
         }
 
         storage::set_verifier(&env, &verifier, false);
+        storage::remove_verifier_profile(&env, &verifier); // #336
 
         let now = env.ledger().timestamp();
 
@@ -1730,7 +1732,10 @@ impl Aidline {
 
     /// Extends an active campaign's deadline to `new_deadline` (at most 30 days).
     ///
-    /// Only the campaign's creator may call this. An extension can be
+    /// Only the campaign's creator may call this. Extending the deadline also
+    /// shifts the due dates of every not-yet-released milestone by the same
+    /// delta (clamped to the new deadline); released milestones keep their
+    /// historical dates (#340). An extension can be
     /// granted at most once per campaign, and only while the campaign is
     /// active and before the current deadline has elapsed. Emits
     /// [`CampaignExtended`].
@@ -1756,7 +1761,10 @@ impl Aidline {
 
     /// Extends an active campaign's deadline by `additional_seconds` (1 to 30 days).
     ///
-    /// Only the campaign's creator may call this. An extension can be
+    /// Only the campaign's creator may call this. Extending the deadline also
+    /// shifts the due dates of every not-yet-released milestone by the same
+    /// delta (clamped to the new deadline); released milestones keep their
+    /// historical dates (#340). An extension can be
     /// granted at most once per campaign, and only while the campaign is
     /// active and before the current deadline has elapsed. Emits
     /// [`CampaignExtended`].
@@ -1804,7 +1812,14 @@ impl Aidline {
         campaign.deadline = new_deadline;
         campaign.deadline_extended = true;
         storage::save_campaign(env, &campaign);
-        storage::extend_milestone_due_dates_ttl(env, campaign_id, new_deadline);
+        let delta = new_deadline.saturating_sub(old_deadline);
+        storage::shift_remaining_milestone_due_dates(
+            env,
+            campaign_id,
+            campaign.milestones_released,
+            delta,
+            new_deadline,
+        );
 
         CampaignExtended {
             campaign_id,
