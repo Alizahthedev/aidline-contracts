@@ -125,9 +125,41 @@ fn queueing_a_slash_needs_the_slasher_not_the_admin() {
             sub_invokes: &[],
         },
     };
-    s.client.mock_auths(&[by_slasher]).queue_action(&action);
+    s.client.mock_auths(&[by_slasher]).queue_action(&s.admin, &action);
 
     // Other admin actions are still queued by the admin.
     s.client
-        .queue_action(&crate::TimelockedAction::SetBondRequirement(500));
+        .queue_action(&s.admin, &crate::TimelockedAction::SetBondRequirement(500));
+}
+
+// ── Role::Slasher may queue and execute a timelocked slash (#339) ───────────
+#[test]
+fn role_slasher_holder_can_queue_and_execute_a_slash_action() {
+    let s = Setup::new();
+    let holder = Address::generate(&s.env);
+    s.client.grant_role(&Role::Slasher, &holder);
+    let v = s.bonded_verifier(1_000, 400);
+    let id = s.campaign_for(&v);
+    let donor = s.donor(100);
+    s.client.donate(&donor, &id, &100);
+    let action = crate::TimelockedAction::SlashVerifier(v.clone(), id, 100);
+    let action_id = s.client.queue_action(&holder, &action);
+    s.env
+        .ledger()
+        .set_timestamp(s.env.ledger().timestamp() + 2 * DAY);
+    s.client.execute_action(&action_id);
+    assert_eq!(s.client.get_verifier_bond(&v).unwrap().remaining, 300);
+}
+
+#[test]
+fn unauthorized_accounts_cannot_queue_slash_actions() {
+    let s = Setup::new();
+    let outsider = Address::generate(&s.env);
+    let v = s.bonded_verifier(1_000, 400);
+    let id = s.campaign_for(&v);
+    let action = crate::TimelockedAction::SlashVerifier(v.clone(), id, 100);
+    assert_eq!(
+        s.client.try_queue_action(&outsider, &action),
+        Err(Ok(Error::Unauthorized))
+    );
 }

@@ -319,7 +319,7 @@ impl Aidline {
     /// - [`Error::Unauthorized`]: caller is not the current admin (enforced
     ///   via `require_auth` on the stored admin address).
     pub fn set_admin(env: Env, new_admin: Address) {
-        let old_admin = Self::load_admin(&env);
+        let old_admin = storage::admin(&env)?;
         old_admin.require_auth();
         storage::bump_instance(&env);
         storage::set_admin(&env, &new_admin);
@@ -341,7 +341,7 @@ impl Aidline {
     /// # Errors
     /// - [`Error::Unauthorized`]: caller is not the current admin.
     pub fn nominate_admin(env: Env, candidate: Address) {
-        let current_admin = Self::load_admin(&env);
+        let current_admin = storage::admin(&env)?;
         current_admin.require_auth();
         storage::bump_instance(&env);
         storage::set_pending_admin(&env, &candidate);
@@ -361,7 +361,7 @@ impl Aidline {
     /// # Errors
     /// - [`Error::Unauthorized`]: caller is not the current admin.
     pub fn propose_admin(env: Env, new_admin: Address) {
-        let current_admin = Self::load_admin(&env);
+        let current_admin = storage::admin(&env)?;
         current_admin.require_auth();
         storage::bump_instance(&env);
         storage::set_pending_admin(&env, &new_admin);
@@ -414,7 +414,7 @@ impl Aidline {
     /// # Errors
     /// - [`Error::Unauthorized`]: caller is not the admin.
     pub fn pause(env: Env) {
-        let admin = Self::load_admin(&env);
+        let admin = storage::admin(&env)?;
         admin.require_auth();
         storage::bump_instance(&env);
         storage::set_paused(&env, true);
@@ -428,7 +428,7 @@ impl Aidline {
     /// # Errors
     /// - [`Error::Unauthorized`]: caller is not the admin.
     pub fn unpause(env: Env) {
-        let admin = Self::load_admin(&env);
+        let admin = storage::admin(&env)?;
         admin.require_auth();
         storage::bump_instance(&env);
         storage::set_paused(&env, false);
@@ -442,13 +442,19 @@ impl Aidline {
     ///
     /// # Errors
     /// - [`Error::Unauthorized`]: caller is not the admin.
-    pub fn upgrade(env: Env, new_wasm_hash: BytesN<32>) {
-        let admin = Self::load_admin(&env);
+    pub fn upgrade(env: Env, new_wasm_hash: BytesN<32>) -> Result<(), Error> {
+        let admin = storage::admin(&env)?;
         admin.require_auth();
         storage::bump_instance(&env);
+        // Reject the all-zero default hash with a typed error (#343).
+        let zero_hash = BytesN::from_array(&env, &[0u8; 32]);
+        if new_wasm_hash == zero_hash {
+            return Err(Error::InvalidAmount);
+        }
         env.deployer()
             .update_current_contract(ContractExecutable::Wasm(new_wasm_hash.clone()));
         ContractUpgraded { new_wasm_hash }.publish(&env);
+        Ok(())
     }
 
     // ─── Storage schema (Issue #118) ──────────────────────────────────────────
@@ -470,7 +476,7 @@ impl Aidline {
     /// # Errors
     /// - [`Error::Unauthorized`]: caller is not the admin.
     pub fn migrate(env: Env) -> u32 {
-        Self::load_admin(&env).require_auth();
+        storage::admin(&env)?.require_auth();
         let from = storage::schema_version(&env);
         let mut version = from;
         while version < SCHEMA_VERSION {
@@ -521,7 +527,7 @@ impl Aidline {
     /// - [`Error::Unauthorized`]: caller is not the admin.
     pub fn set_treasury(env: Env, treasury: Address) -> Result<(), Error> {
         Self::ensure_current_schema(&env)?;
-        Self::load_admin(&env).require_auth();
+        storage::admin(&env)?.require_auth();
         storage::bump_instance(&env);
         storage::set_treasury(&env, &treasury);
         TreasuryUpdated { treasury }.publish(&env);
@@ -576,7 +582,7 @@ impl Aidline {
     /// Only the admin may call this. Emits [`TokenAllowlistUpdated`].
     pub fn add_allowed_token(env: Env, token: Address) -> Result<(), Error> {
         Self::ensure_current_schema(&env)?;
-        Self::load_admin(&env).require_auth();
+        storage::admin(&env)?.require_auth();
         storage::bump_instance(&env);
         storage::set_token_allowed(&env, &token, true);
         TokenAllowlistUpdated {
@@ -592,7 +598,7 @@ impl Aidline {
     /// Only the admin may call this. Emits [`TokenAllowlistUpdated`].
     pub fn remove_allowed_token(env: Env, token: Address) -> Result<(), Error> {
         Self::ensure_current_schema(&env)?;
-        Self::load_admin(&env).require_auth();
+        storage::admin(&env)?.require_auth();
         storage::bump_instance(&env);
         storage::set_token_allowed(&env, &token, false);
         TokenAllowlistUpdated {
@@ -963,8 +969,8 @@ impl Aidline {
     /// - [`Error::Unauthorized`]: caller is not the admin.
     pub fn set_slasher(env: Env, slasher: Address) -> Result<(), Error> {
         Self::ensure_current_schema(&env)?;
-        Self::load_admin(&env).require_auth();
-        let old = Self::load_slasher(&env);
+        storage::admin(&env)?.require_auth();
+        let old = storage::slasher(&env)?;
         storage::set_slasher(&env, &slasher);
         storage::bump_instance(&env);
         SlasherChanged { old, new: slasher }.publish(&env);
@@ -1829,6 +1835,11 @@ impl Aidline {
 
         let mut campaign = storage::campaign(&env, campaign_id)?;
         Self::ensure_open(&env, &campaign)?;
+        // #347: swapping verifiers mid-challenge-window would make
+        // finalize_milestone accountability ambiguous.
+        if storage::pending_approval(&env, campaign_id).is_some() {
+            return Err(Error::ProposalPending);
+        }
 
         if campaign.raised >= campaign.goal {
             return Err(Error::GoalExceeded);
@@ -3260,6 +3271,12 @@ impl Aidline {
         campaign.verifiers = verifiers;
         campaign.threshold = 1;
         campaign.verifier_reassignments += 1;
+        // #346: reset partial approvals and proof URIs for the current
+        // (still unreleased) milestone so a replaced verifier cannot leave
+        // stale sign-off behind. Completed milestones keep their history.
+        let current_milestone = campaign.milestones_released;
+        storage::save_milestone_approvals(&env, campaign_id, current_milestone, &Vec::new(&env));
+        storage::save_milestone_approval_proofs(&env, campaign_id, current_milestone, &Vec::new(&env));
         storage::save_campaign(&env, &campaign);
         Self::open_verifier_assignments(&env, &campaign.verifiers);
         // Only the new verifier is assigned now; the old one keeps the record
@@ -3284,13 +3301,29 @@ impl Aidline {
     /// slasher. The action can be executed by anyone once
     /// [`TIMELOCK_DELAY`] seconds have passed, and stays executable for
     /// [`TIMELOCK_GRACE_PERIOD`] seconds after that. Emits [`ActionQueued`].
-    pub fn queue_action(env: Env, action: TimelockedAction) -> Result<u64, Error> {
+    pub fn queue_action(
+        env: Env,
+        caller: Address,
+        action: TimelockedAction,
+    ) -> Result<u64, Error> {
         Self::ensure_current_schema(&env)?;
-        // Slashing belongs to the slasher (#111), so queueing a slash needs the
-        // slasher too, or the timelock would let the admin bypass the role.
+        caller.require_auth();
+        // #339: authorize the same principals the direct paths use — the
+        // slasher OR a Role::Slasher holder for slash actions, and the admin
+        // OR a Role::Admin holder for every other timelocked action.
         match &action {
-            TimelockedAction::SlashVerifier(..) => Self::load_slasher(&env).require_auth(),
-            _ => Self::load_admin(&env).require_auth(),
+            TimelockedAction::SlashVerifier(..) => {
+                let slasher = storage::slasher(&env)?;
+                if caller != slasher && !storage::has_role(&env, Role::Slasher, &caller) {
+                    return Err(Error::Unauthorized);
+                }
+            }
+            _ => {
+                let admin = storage::admin(&env)?;
+                if caller != admin && !storage::has_role(&env, Role::Admin, &caller) {
+                    return Err(Error::Unauthorized);
+                }
+            }
         }
         let action_id = storage::next_action_id(&env);
         let eta = env.ledger().timestamp() + TIMELOCK_DELAY;
@@ -3298,8 +3331,7 @@ impl Aidline {
         ActionQueued { action_id, eta }.publish(&env);
         Ok(action_id)
     }
-
-    /// Cancels a queued action before it is executed.
+        /// Cancels a queued action before it is executed.
     ///
     /// Only the admin may call this. Emits [`ActionCancelled`].
     ///
@@ -3791,13 +3823,10 @@ impl Aidline {
 
     // ─── Internal ─────────────────────────────────────────────────────────────
 
-    fn load_admin(env: &Env) -> Address {
-        storage::admin(env).unwrap_or_else(|err| env.panic_with_error(err))
-    }
+    // load_admin/load_slasher removed (#344): entry points now propagate
+    // storage::admin(...)? / storage::slasher(...)? as typed Result errors.
 
-    fn load_slasher(env: &Env) -> Address {
-        storage::slasher(env).unwrap_or_else(|err| env.panic_with_error(err))
-    }
+    // Removed alongside load_admin (#344).
 
     fn require_role(env: &Env, caller: &Address, role: Role) -> Result<(), Error> {
         if storage::admin(env).is_ok_and(|a| *caller == a)
