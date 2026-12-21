@@ -878,6 +878,9 @@ pub fn remove_campaign_state(env: &Env, campaign: &Campaign) {
     let sponsors: Vec<Address> = persistent
         .get(&DataKey::CampaignSponsors(id))
         .unwrap_or_else(|| Vec::new(env));
+    let pledge_ids: Vec<u64> = persistent
+        .get(&DataKey::CampaignPledges(id))
+        .unwrap_or_else(|| Vec::new(env));
     let max_nonce: u32 = persistent.get(&DataKey::ProposalNonce(id)).unwrap_or(0);
 
     for donor in donors.iter() {
@@ -891,6 +894,10 @@ pub fn remove_campaign_state(env: &Env, campaign: &Campaign) {
 
     for sponsor in sponsors.iter() {
         persistent.remove(&DataKey::SponsorPool(id, sponsor));
+    }
+
+    for pledge_id in pledge_ids.iter() {
+        persistent.remove(&DataKey::Pledge(pledge_id));
     }
 
     for index in 0..campaign.milestones.len() {

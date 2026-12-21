@@ -1605,7 +1605,7 @@ impl Aidline {
             if storage::has_block_vote(&env, campaign_id, pending.nonce, &caller) {
                 return Err(Error::AlreadyChallenged);
             }
-            let weight = storage::contribution(&env, campaign_id, &caller);
+            let weight = Self::donor_voting_weight(&env, campaign_id, &caller);
             if weight <= 0 {
                 return Err(Error::NothingToRefund);
             }
@@ -1856,6 +1856,7 @@ impl Aidline {
             .ok_or(Error::InvalidAmount)?;
         storage::save_campaign(&env, &campaign);
         storage::add_contribution(&env, campaign_id, &donor, accepted);
+        Self::sync_active_cancel_vote(&env, campaign_id, &donor, accepted);
         let unmatched = storage::unmatched_donation(&env, campaign_id, &donor);
         storage::set_unmatched_donation(&env, campaign_id, &donor, unmatched + accepted);
         storage::add_campaign_donor(&env, campaign_id, &donor);
@@ -2322,7 +2323,7 @@ impl Aidline {
         if storage::cancel_vote(&env, campaign_id, &donor) > 0 {
             return Err(Error::AlreadyVoted);
         }
-        let weight = storage::contribution(&env, campaign_id, &donor);
+        let weight = Self::donor_voting_weight(&env, campaign_id, &donor);
         if weight <= 0 {
             return Err(Error::NothingToRefund);
         }
@@ -3176,6 +3177,7 @@ impl Aidline {
         target.raised += amount;
         storage::save_campaign(&env, &target);
         storage::add_contribution(&env, to_campaign, &donor, amount);
+        Self::sync_active_cancel_vote(&env, to_campaign, &donor, amount);
         let unmatched = storage::unmatched_donation(&env, to_campaign, &donor);
         storage::set_unmatched_donation(&env, to_campaign, &donor, unmatched + amount);
         storage::add_campaign_donor(&env, to_campaign, &donor);
@@ -4016,23 +4018,36 @@ impl Aidline {
             return Err(Error::VoteThresholdNotReached);
         }
 
-        campaign.status = CampaignStatus::Cancelled;
-        storage::set_campaign_status(env, campaign.id, campaign.status);
-        storage::remove_milestone_due_dates(env, campaign.id);
-        Self::settle_streams(env, campaign);
-        storage::save_campaign(env, campaign);
-        Self::close_verifier_assignments(env, &campaign.verifiers);
         let caller = cancelled_by
             .cloned()
             .unwrap_or_else(|| env.current_contract_address());
-        let unreleased_amount = campaign.raised.saturating_sub(campaign.released);
-        CampaignCancelled {
-            campaign_id: campaign.id,
-            caller,
-            unreleased_amount,
-        }
-        .publish(env);
+        Self::cancel_campaign_state(env, campaign, Some(&caller));
         Ok(())
+    }
+
+    /// Keeps a donor's active cancel vote and the campaign's total cancel-vote
+    /// weight synchronized when the donor adds more funds to the campaign.
+    fn sync_active_cancel_vote(env: &Env, campaign_id: u64, donor: &Address, delta: i128) {
+        if delta <= 0 {
+            return;
+        }
+        let current_vote = storage::cancel_vote(env, campaign_id, donor);
+        if current_vote > 0 {
+            storage::set_cancel_vote(env, campaign_id, donor, current_vote + delta);
+            let total = storage::cancel_vote_total(env, campaign_id) + delta;
+            storage::set_cancel_vote_total(env, campaign_id, total);
+        }
+    }
+
+    /// Returns a caller's direct donor contribution eligible for governance
+    /// voting (`vote_cancel` and `block_milestone`), excluding any sponsor
+    /// matching pool funds credited for pro-rata refund accounting.
+    fn donor_voting_weight(env: &Env, campaign_id: u64, caller: &Address) -> i128 {
+        let total_contribution = storage::contribution(env, campaign_id, caller);
+        let sponsor_matched = storage::sponsor_pool(env, campaign_id, caller)
+            .map(|pool| pool.matched)
+            .unwrap_or(0);
+        total_contribution.saturating_sub(sponsor_matched)
     }
 
     /// How much of `stream` has vested at the current ledger time.
