@@ -140,26 +140,24 @@ fn slasher_can_slash_but_cannot_change_admin_and_revoke_blocks_slashing() {
 fn role_admin_delegation_and_self_rejection() {
     let s = Setup::new();
     let co_admin = Address::generate(&s.env);
-    let candidate = Address::generate(&s.env);
-
-    // Contract address cannot be granted a role
+    // Contract address cannot be granted a role.
     assert_eq!(
         s.client.try_grant_role(&Role::Slasher, &s.client.address),
         Err(Ok(Error::Unauthorized))
     );
-
-    // Delegated Role::Admin can execute verifier and slashing actions
-    s.client.grant_role(&Role::Admin, &co_admin);
-    assert!(s.client.has_role(&Role::Admin, &co_admin));
-    s.client.add_verifier(&co_admin, &candidate);
-    assert!(s.client.is_verifier(&candidate));
-
-    let id = s.campaign();
-    s.client.cancel_campaign(&co_admin, &id);
-    assert_eq!(s.client.get_campaign(&id).status, CampaignStatus::Cancelled);
-
-    s.client.revoke_role(&Role::Admin, &co_admin);
+    // #338: secondary Role::Admin grants are rejected outright; primary admin
+    // rotation happens only through propose_admin/accept_admin.
+    assert_eq!(
+        s.client.try_grant_role(&Role::Admin, &co_admin),
+        Err(Ok(Error::Unauthorized))
+    );
     assert!(!s.client.has_role(&Role::Admin, &co_admin));
+    // A non-admin still cannot cancel campaigns or manage verifiers.
+    let id = s.campaign();
+    assert_eq!(
+        s.client.try_cancel_campaign(&co_admin, &id),
+        Err(Ok(Error::Unauthorized))
+    );
     assert_eq!(
         s.client
             .try_add_verifier(&co_admin, &Address::generate(&s.env)),
@@ -238,4 +236,29 @@ fn non_zero_platform_fee_requires_a_configured_treasury() {
     s.client.set_treasury(&treasury);
     s.client.set_platform_fee(&100);
     assert_eq!(s.client.platform_fee(), 100);
+// ── Privileged-address sanity guards (#342, #343) ───────────────────────────
+#[test]
+fn set_treasury_and_set_slasher_reject_the_contract_address() {
+    let s = Setup::new();
+    let contract_addr = s.client.address.clone();
+    assert_eq!(
+        s.client.try_set_treasury(&contract_addr),
+        Err(Ok(Error::Unauthorized))
+    );
+    assert_eq!(
+        s.client.try_set_slasher(&contract_addr),
+        Err(Ok(Error::Unauthorized))
+    );
+    let treasury = Address::generate(&s.env);
+    let slasher = Address::generate(&s.env);
+    s.client.set_treasury(&treasury);
+    s.client.set_slasher(&slasher);
+    assert_eq!(s.client.get_slasher(), slasher);
+}
+
+#[test]
+fn upgrade_rejects_an_all_zero_wasm_hash() {
+    let s = Setup::new();
+    let zero = soroban_sdk::BytesN::from_array(&s.env, &[0u8; 32]);
+    assert_eq!(s.client.try_upgrade(&zero), Err(Ok(Error::InvalidAmount)));
 }

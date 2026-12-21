@@ -174,6 +174,12 @@ impl Aidline {
         if account == env.current_contract_address() {
             return Err(Error::Unauthorized);
         }
+        // #338: Role::Admin is exclusive to the primary admin rotated via
+        // propose_admin/accept_admin; secondary grants would persist as
+        // shadow admins across admin handover.
+        if matches!(role, Role::Admin) {
+            return Err(Error::Unauthorized);
+        }
         storage::set_role(&env, role, &account, true);
         RoleGranted { role, account }.publish(&env);
         Ok(())
@@ -438,13 +444,20 @@ impl Aidline {
     ///
     /// # Errors
     /// - [`Error::Unauthorized`]: caller is not the admin.
-    pub fn upgrade(env: Env, new_wasm_hash: BytesN<32>) {
-        let admin = Self::load_admin(&env);
+    pub fn upgrade(env: Env, new_wasm_hash: BytesN<32>) -> Result<(), Error> {
+        let admin = storage::admin(&env)?;
         admin.require_auth();
         storage::bump_instance(&env);
+        // #343: reject the all-zero default hash with a typed error so
+        // deployment automation fails early instead of at ledger execution.
+        let zero_hash = BytesN::from_array(&env, &[0u8; 32]);
+        if new_wasm_hash == zero_hash {
+            return Err(Error::InvalidAmount);
+        }
         env.deployer()
             .update_current_contract(ContractExecutable::Wasm(new_wasm_hash.clone()));
         ContractUpgraded { new_wasm_hash }.publish(&env);
+        Ok(())
     }
 
     // ─── Storage schema (Issue #118) ──────────────────────────────────────────
@@ -522,7 +535,11 @@ impl Aidline {
     /// - [`Error::Unauthorized`]: caller is not the admin.
     pub fn set_treasury(env: Env, treasury: Address) -> Result<(), Error> {
         Self::ensure_current_schema(&env)?;
-        Self::load_admin(&env).require_auth();
+        storage::admin(&env)?.require_auth();
+        if treasury == env.current_contract_address() {
+            // #342: treasury set to the contract traps fees as surplus.
+            return Err(Error::Unauthorized);
+        }
         storage::bump_instance(&env);
         storage::set_treasury(&env, &treasury);
         TreasuryUpdated { treasury }.publish(&env);
@@ -965,8 +982,12 @@ impl Aidline {
     /// - [`Error::Unauthorized`]: caller is not the admin.
     pub fn set_slasher(env: Env, slasher: Address) -> Result<(), Error> {
         Self::ensure_current_schema(&env)?;
-        Self::load_admin(&env).require_auth();
-        let old = Self::load_slasher(&env);
+        storage::admin(&env)?.require_auth();
+        if slasher == env.current_contract_address() {
+            // #342: the contract cannot sign, so it must never be the slasher.
+            return Err(Error::Unauthorized);
+        }
+        let old = storage::slasher(&env)?;
         storage::set_slasher(&env, &slasher);
         storage::bump_instance(&env);
         SlasherChanged { old, new: slasher }.publish(&env);
@@ -1844,6 +1865,10 @@ impl Aidline {
 
         let mut campaign = storage::campaign(&env, campaign_id)?;
         Self::ensure_open(&env, &campaign)?;
+        // #345: never silently rewrite a multisig set to one verifier.
+        if campaign.verifiers.len() > 1 {
+            return Err(Error::InvalidThreshold);
+        }
 
         if campaign.raised >= campaign.goal {
             return Err(Error::GoalExceeded);
@@ -3291,6 +3316,86 @@ impl Aidline {
         Ok(())
     }
 
+    /// Replaces exactly one verifier inside a multisig campaign's verifier
+    /// set while preserving the threshold (#345).
+    ///
+    /// Only the admin may call this. `old_verifier` must be part of
+    /// `campaign.verifiers`; every other verifier, the set size and
+    /// `campaign.threshold` stay intact, so a 2-of-3 campaign remains 2-of-3.
+    /// Assignment bookkeeping and verifier stats are updated for the swapped
+    /// pair only. Emits [`VerifierReassigned`].
+    ///
+    /// # Errors
+    /// - [`Error::Unauthorized`]: caller is not the admin.
+    /// - [`Error::CampaignNotFound`] / [`Error::CampaignNotActive`] /
+    ///   [`Error::CampaignExpired`]: campaign missing or not open.
+    /// - [`Error::MaxVerifierReassignmentsExceeded`]: budget exhausted.
+    /// - [`Error::InvalidThreshold`]: campaign is single-verifier.
+    /// - [`Error::NotVerifier`]: `old_verifier` absent, or `new_verifier`
+    ///   unregistered / the contract address.
+    /// - [`Error::VerifierCannotBeBeneficiary`] / [`Error::ConflictOfInterest`]:
+    ///   `new_verifier` is the beneficiary or creator.
+    pub fn reassign_multisig_verifier(
+        env: Env,
+        campaign_id: u64,
+        old_verifier: Address,
+        new_verifier: Address,
+    ) -> Result<(), Error> {
+        Self::ensure_current_schema(&env)?;
+        storage::admin(&env)?.require_auth();
+        Self::reassign_multisig_verifier_impl(env, campaign_id, old_verifier, new_verifier)
+    }
+    fn reassign_multisig_verifier_impl(
+        env: Env,
+        campaign_id: u64,
+        old_verifier: Address,
+        new_verifier: Address,
+    ) -> Result<(), Error> {
+        let mut campaign = storage::campaign(env, campaign_id)?;
+        Self::ensure_open(env, &campaign)?;
+        if campaign.verifier_reassignments >= MAX_VERIFIER_REASSIGNMENTS {
+            return Err(Error::MaxVerifierReassignmentsExceeded);
+        }
+        if campaign.verifiers.len() <= 1 {
+            return Err(Error::InvalidThreshold);
+        }
+        if !campaign.verifiers.contains(&old_verifier) {
+            return Err(Error::NotVerifier);
+        }
+        if new_verifier == campaign.beneficiary {
+            return Err(Error::VerifierCannotBeBeneficiary);
+        }
+        if new_verifier == env.current_contract_address()
+            || !storage::is_verifier(env, &new_verifier)
+        {
+            return Err(Error::NotVerifier);
+        }
+        if new_verifier == campaign.creator {
+            return Err(Error::ConflictOfInterest);
+        }
+        Self::close_verifier_assignments(env, &campaign.verifiers);
+        let mut swapped = Vec::new(env);
+        for who in campaign.verifiers.iter() {
+            if who == old_verifier {
+                swapped.push_back(new_verifier.clone());
+            } else {
+                swapped.push_back(who);
+            }
+        }
+        campaign.verifier = new_verifier.clone();
+        campaign.verifiers = swapped;
+        campaign.verifier_reassignments += 1;
+        storage::save_campaign(env, &campaign);
+        Self::open_verifier_assignments(env, &campaign.verifiers);
+        Self::bump_verifier(env, &new_verifier, |stats| stats.campaigns_assigned += 1);
+        VerifierReassigned {
+            campaign_id,
+            old_verifier,
+            new_verifier,
+        }
+        .publish(env);
+        Ok(())
+    }
     // ─── Timelock (issue #113) ────────────────────────────────────────────────
 
     /// Queues a sensitive admin `action` and returns its id.
