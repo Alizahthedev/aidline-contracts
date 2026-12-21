@@ -1038,3 +1038,50 @@ fn test_pledge_events_emitted() {
         "expected PledgeSkipped event with exhausted reason payload",
     );
 }
+
+#[test]
+fn test_approve_milestone_single_campaign_write_and_atomic_rollback() {
+    let s = Setup::new();
+    let id = s.client.create_campaign(
+        &s.creator,
+        &s.beneficiary,
+        &s.verifier,
+        &s.token.address,
+        &CampaignKind::Emergency,
+        &String::from_str(&s.env, "ipfs://single-write"),
+        &(s.env.ledger().timestamp() + 30 * DAY),
+        &vec![&s.env, 1_000],
+    );
+
+    // Pledger only covers 400 of the 1_000 milestone: pull_pledges pulls 400 in-memory
+    // without saving the campaign, then release_milestone fails with MilestoneNotFunded
+    // and rolls back atomically.
+    let pledgor = s.donor(400);
+    let expiry = s.env.ledger().sequence() + 1_000;
+    s.token.approve(&pledgor, &s.client.address, &400, &expiry);
+    let pid = s.client.create_pledge(&pledgor, &id, &400);
+
+    assert_eq!(
+        s.client.try_approve_milestone(&id, &s.proof()),
+        Err(Ok(Error::MilestoneNotFunded))
+    );
+    let after_fail = s.client.get_campaign(&id);
+    assert_eq!(after_fail.raised, 0);
+    assert_eq!(after_fail.released, 0);
+    assert_eq!(after_fail.milestones_released, 0);
+    assert_eq!(s.client.get_pledge(&pid).unwrap().pulled_amount, 0);
+
+    // Fund the remaining 600 directly; now approve_milestone pulls the 400 pledge and
+    // persists the updated campaign record once at the end of settlement.
+    let donor = s.donor(600);
+    s.client.donate(&donor, &id, &600);
+    s.env.cost_estimate().budget().reset_default();
+    assert_eq!(s.client.approve_milestone(&id, &s.proof()), 1_000);
+
+    let after_ok = s.client.get_campaign(&id);
+    assert_eq!(after_ok.raised, 1_000);
+    assert_eq!(after_ok.released, 1_000);
+    assert_eq!(after_ok.milestones_released, 1);
+    assert_eq!(after_ok.status, CampaignStatus::Completed);
+    assert_eq!(s.client.get_pledge(&pid).unwrap().pulled_amount, 400);
+}

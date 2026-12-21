@@ -547,17 +547,17 @@ impl Aidline {
         Self::ensure_current_schema(&env)?;
         storage::admin(&env)?.require_auth();
         storage::bump_instance(&env);
-        if to == env.current_contract_address() {
+        let contract = env.current_contract_address();
+        if to == contract {
             return Err(Error::Unauthorized);
         }
 
-        let actual_balance =
-            token::Client::new(&env, &token).balance(&env.current_contract_address());
+        let actual_balance = token::Client::new(&env, &token).balance(&contract);
         let obligations = Self::compute_total_obligations(&env, &token);
         let surplus = (actual_balance - obligations).max(0);
 
         if surplus > 0 {
-            Self::safe_transfer(&env, &token, &env.current_contract_address(), &to, surplus)?;
+            Self::safe_transfer(&env, &token, &contract, &to, surplus)?;
         }
 
         DustSwept {
@@ -3855,6 +3855,7 @@ impl Aidline {
     fn cancel_campaign_state(env: &Env, campaign: &mut Campaign, cancelled_by: Option<&Address>) {
         campaign.status = CampaignStatus::Cancelled;
         storage::set_campaign_status(env, campaign.id, campaign.status);
+        storage::remove_pending_approval(env, campaign.id);
         if campaign.raised == 0 {
             storage::cleanup_unfunded_campaign(env, campaign.id);
         } else {

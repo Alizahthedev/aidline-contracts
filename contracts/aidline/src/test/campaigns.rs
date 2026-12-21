@@ -964,6 +964,142 @@ fn rejects_zero_negative_empty_and_oversized_milestone_vectors() {
 }
 
 #[test]
+fn test_max_milestones_bound_across_campaign_types() {
+    let s = Setup::new();
+    let uri = String::from_str(&s.env, "ipfs://max-milestones-bound");
+    let future = s.env.ledger().timestamp() + 30 * DAY;
+
+    let mut twenty = soroban_sdk::Vec::new(&s.env);
+    for _ in 0..20 {
+        twenty.push_back(100);
+    }
+    let mut twenty_one = twenty.clone();
+    twenty_one.push_back(100);
+
+    // 1. Standard campaign
+    let id = s.client.create_campaign(
+        &s.creator,
+        &s.beneficiary,
+        &s.verifier,
+        &s.token.address,
+        &CampaignKind::Emergency,
+        &uri,
+        &future,
+        &twenty,
+    );
+    assert_eq!(s.client.get_campaign(&id).milestones.len(), 20);
+    assert_eq!(
+        s.client.try_create_campaign(
+            &s.creator,
+            &s.beneficiary,
+            &s.verifier,
+            &s.token.address,
+            &CampaignKind::Emergency,
+            &uri,
+            &future,
+            &twenty_one,
+        ),
+        Err(Ok(Error::InvalidMilestones))
+    );
+
+    // 2. Stretch campaign (15 base + 5 stretch = 20 succeeds; 15 + 6 = 21 fails)
+    let mut base = soroban_sdk::Vec::new(&s.env);
+    for _ in 0..15 {
+        base.push_back(100);
+    }
+    let mut stretch_five = soroban_sdk::Vec::new(&s.env);
+    for _ in 0..5 {
+        stretch_five.push_back(100);
+    }
+    let mut stretch_six = stretch_five.clone();
+    stretch_six.push_back(100);
+
+    let stretch_id = s.client.create_campaign_with_stretch(
+        &s.creator,
+        &s.beneficiary,
+        &s.verifier,
+        &s.token.address,
+        &CampaignKind::Climate,
+        &uri,
+        &future,
+        &base,
+        &stretch_five,
+    );
+    assert_eq!(s.client.get_campaign(&stretch_id).milestones.len(), 20);
+    assert_eq!(
+        s.client.try_create_campaign_with_stretch(
+            &s.creator,
+            &s.beneficiary,
+            &s.verifier,
+            &s.token.address,
+            &CampaignKind::Climate,
+            &uri,
+            &future,
+            &base,
+            &stretch_six,
+        ),
+        Err(Ok(Error::InvalidMilestones))
+    );
+
+    // 3. Multisig campaign
+    let verifiers = vec![&s.env, s.verifier.clone()];
+    let ms_id = s.client.create_multisig_campaign(
+        &s.creator,
+        &s.beneficiary,
+        &verifiers,
+        &1,
+        &s.token.address,
+        &CampaignKind::Emergency,
+        &uri,
+        &future,
+        &twenty,
+    );
+    assert_eq!(s.client.get_campaign(&ms_id).milestones.len(), 20);
+    assert_eq!(
+        s.client.try_create_multisig_campaign(
+            &s.creator,
+            &s.beneficiary,
+            &verifiers,
+            &1,
+            &s.token.address,
+            &CampaignKind::Emergency,
+            &uri,
+            &future,
+            &twenty_one,
+        ),
+        Err(Ok(Error::InvalidMilestones))
+    );
+
+    // 4. Challenge window campaign
+    let cw_id = s.client.create_campaign_challenge_window(
+        &s.creator,
+        &s.beneficiary,
+        &s.verifier,
+        &s.token.address,
+        &CampaignKind::Emergency,
+        &uri,
+        &future,
+        &twenty,
+        &DAY,
+    );
+    assert_eq!(s.client.get_campaign(&cw_id).milestones.len(), 20);
+    assert_eq!(
+        s.client.try_create_campaign_challenge_window(
+            &s.creator,
+            &s.beneficiary,
+            &s.verifier,
+            &s.token.address,
+            &CampaignKind::Emergency,
+            &uri,
+            &future,
+            &twenty_one,
+            &DAY,
+        ),
+        Err(Ok(Error::InvalidMilestones))
+    );
+}
+
+#[test]
 fn archive_campaign_deletes_campaign_pledges_only() {
     let s = Setup::new();
     let id0 = s.campaign();
