@@ -193,3 +193,49 @@ fn role_entry_ttl_is_extended_on_write_and_read() {
     });
     assert!(refreshed_ttl >= PERSISTENT_THRESHOLD);
 }
+
+// ── Manager profile authority and config guards (#335, #336, #341) ─────────
+#[test]
+fn verifier_manager_can_set_profiles_and_strangers_cannot() {
+    let s = Setup::new();
+    let manager = Address::generate(&s.env);
+    s.client.grant_role(&Role::VerifierManager, &manager);
+    let uri = String::from_str(&s.env, "ipfs://managed-profile");
+    s.client.set_verifier_profile(&manager, &s.verifier, &uri);
+    assert_eq!(s.client.verifier_profile(&s.verifier), Some(uri));
+    let stranger = Address::generate(&s.env);
+    let other = String::from_str(&s.env, "ipfs://denied");
+    assert_eq!(
+        s.client.try_set_verifier_profile(&stranger, &s.verifier, &other),
+        Err(Ok(Error::Unauthorized))
+    );
+}
+
+#[test]
+fn verifier_profiles_are_cleared_on_removal_and_deregistration() {
+    let s = Setup::new();
+    let uri = String::from_str(&s.env, "ipfs://going-away");
+    s.client.set_verifier_profile(&s.admin, &s.verifier, &uri);
+    assert_eq!(s.client.verifier_profile(&s.verifier), Some(uri));
+    s.client.remove_verifier(&s.admin, &s.verifier);
+    assert_eq!(s.client.verifier_profile(&s.verifier), None);
+    s.client.add_verifier(&s.admin, &s.verifier);
+    let uri2 = String::from_str(&s.env, "ipfs://again");
+    s.client.set_verifier_profile(&s.admin, &s.verifier, &uri2);
+    s.client.deregister_verifier(&s.verifier, &s.verifier);
+    assert_eq!(s.client.verifier_profile(&s.verifier), None);
+}
+
+#[test]
+fn non_zero_platform_fee_requires_a_configured_treasury() {
+    let s = Setup::new();
+    assert_eq!(
+        s.client.try_set_platform_fee(&100),
+        Err(Ok(Error::Unauthorized))
+    );
+    s.client.set_platform_fee(&0);
+    let treasury = Address::generate(&s.env);
+    s.client.set_treasury(&treasury);
+    s.client.set_platform_fee(&100);
+    assert_eq!(s.client.platform_fee(), 100);
+}

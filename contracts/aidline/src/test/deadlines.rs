@@ -457,8 +457,8 @@ fn non_admin_cannot_set_fee_or_treasury() {
 fn milestone_release_deducts_fee_and_sends_to_treasury() {
     let s = Setup::new();
     let treasury = Address::generate(&s.env);
-    s.client.set_platform_fee(&200); // 2% fee
     s.client.set_treasury(&treasury);
+    s.client.set_platform_fee(&200); // 2% fee
 
     let id = s.campaign(); // milestones: 300, 300, 400
     let donor = s.donor(1000);
@@ -483,8 +483,8 @@ fn milestone_release_deducts_fee_and_sends_to_treasury() {
 fn milestone_release_returns_invalid_amount_on_fee_overflow() {
     let s = Setup::new();
     let treasury = Address::generate(&s.env);
-    s.client.set_platform_fee(&200); // 2% fee
     s.client.set_treasury(&treasury);
+    s.client.set_platform_fee(&200); // 2% fee
 
     let huge = i128::MAX / 100;
     let id = s.client.create_campaign(
@@ -512,8 +512,8 @@ fn milestone_release_returns_invalid_amount_on_fee_overflow() {
 fn refund_math_unaffected_by_platform_fee() {
     let s = Setup::new();
     let treasury = Address::generate(&s.env);
-    s.client.set_platform_fee(&200); // 2%
     s.client.set_treasury(&treasury);
+    s.client.set_platform_fee(&200); // 2%
 
     let id = s.campaign(); // 300, 300, 400
     let donor_a = s.donor(600);
