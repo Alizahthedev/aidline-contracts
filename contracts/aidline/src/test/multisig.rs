@@ -284,3 +284,69 @@ fn multisig_collects_proof_uris_from_all_approving_verifiers() {
     let approvers = s.client.get_milestone_approvals(&id, &0);
     assert_eq!(approvers, vec![&s.env, v1, v2]);
 }
+
+// ── Reassignment must not downgrade multisig (#345) ─────────────────────────
+#[test]
+fn reassign_verifier_cannot_downgrade_a_multisig_campaign() {
+    let s = Setup::new();
+    let v1 = Address::generate(&s.env);
+    let v2 = Address::generate(&s.env);
+    let v3 = Address::generate(&s.env);
+    s.client.add_verifier(&s.admin, &v1);
+    s.client.add_verifier(&s.admin, &v2);
+    s.client.add_verifier(&s.admin, &v3);
+    let verifiers = vec![&s.env, v1.clone(), v2.clone(), v3.clone()];
+    let id = s.client.create_multisig_campaign(
+        &s.creator,
+        &s.beneficiary,
+        &verifiers,
+        &2,
+        &s.token.address,
+        &CampaignKind::Climate,
+        &uri,
+        &deadline,
+        &milestones,
+    );
+    let replacement = Address::generate(&s.env);
+    s.client.add_verifier(&s.admin, &replacement);
+    assert_eq!(
+        s.client.try_reassign_verifier(&id, &replacement),
+        Err(Ok(Error::InvalidThreshold))
+    );
+    let c = s.client.get_campaign(&id);
+    assert_eq!(c.threshold, 2);
+    assert_eq!(c.verifiers.len(), 3);
+}
+
+#[test]
+fn reassign_multisig_verifier_swaps_one_and_preserves_threshold() {
+    let s = Setup::new();
+    let v1 = Address::generate(&s.env);
+    let v2 = Address::generate(&s.env);
+    let v3 = Address::generate(&s.env);
+    s.client.add_verifier(&s.admin, &v1);
+    s.client.add_verifier(&s.admin, &v2);
+    s.client.add_verifier(&s.admin, &v3);
+    let verifiers = vec![&s.env, v1.clone(), v2.clone(), v3.clone()];
+    let id = s.client.create_multisig_campaign(
+        &s.creator,
+        &s.beneficiary,
+        &verifiers,
+        &2,
+        &s.token.address,
+        &CampaignKind::Climate,
+        &uri,
+        &deadline,
+        &milestones,
+    );
+    let replacement = Address::generate(&s.env);
+    s.client.add_verifier(&s.admin, &replacement);
+    s.client.reassign_multisig_verifier(&id, &v2, &replacement);
+    let c = s.client.get_campaign(&id);
+    assert_eq!(c.threshold, 2);
+    assert_eq!(c.verifiers.len(), 3);
+    assert!(!c.verifiers.contains(&v2));
+    assert!(c.verifiers.contains(&replacement));
+    assert!(c.verifiers.contains(&v1));
+    assert!(c.verifiers.contains(&v3));
+}
