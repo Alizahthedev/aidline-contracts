@@ -543,9 +543,8 @@ impl Aidline {
     ///   contract address itself.
     /// - [`Error::TokenTransferFailed`]: transferring the surplus dust to `to`
     ///   failed.
-    pub fn sweep_dust(env: Env, to: Address) -> Result<i128, Error> {
-        Self::ensure_current_schema(&env)?;
     pub fn sweep_dust(env: Env, token: Address, to: Address) -> Result<i128, Error> {
+        Self::ensure_current_schema(&env)?;
         storage::admin(&env)?.require_auth();
         storage::bump_instance(&env);
         if to == env.current_contract_address() {
@@ -1625,8 +1624,19 @@ impl Aidline {
                 return Err(Error::NothingToRefund);
             }
             storage::set_block_vote(&env, campaign_id, pending.nonce, &caller);
-            pending.block_weight += weight;
-            if pending.block_weight * 10_000 >= campaign.raised * BLOCK_QUORUM_BPS {
+            pending.block_weight = pending
+                .block_weight
+                .checked_add(weight)
+                .ok_or(Error::InvalidAmount)?;
+            let lhs = pending
+                .block_weight
+                .checked_mul(BPS_DENOM)
+                .ok_or(Error::InvalidAmount)?;
+            let rhs = campaign
+                .raised
+                .checked_mul(BLOCK_QUORUM_BPS)
+                .ok_or(Error::InvalidAmount)?;
+            if lhs >= rhs {
                 true
             } else {
                 storage::save_pending_approval(&env, campaign_id, &pending);
@@ -1994,6 +2004,9 @@ impl Aidline {
         donation_amount: i128,
     ) -> Result<i128, Error> {
         Self::ensure_current_schema(&env)?;
+        if storage::is_paused(&env) {
+            return Err(Error::Paused);
+        }
         if donation_amount <= 0 {
             return Err(Error::InvalidAmount);
         }
@@ -2161,6 +2174,9 @@ impl Aidline {
     ) -> Result<u64, Error> {
         Self::ensure_current_schema(&env)?;
         donor.require_auth();
+        if storage::is_paused(&env) {
+            return Err(Error::Paused);
+        }
 
         if pledged_amount <= 0 {
             return Err(Error::InvalidPledge);
@@ -2267,6 +2283,9 @@ impl Aidline {
         Self::ensure_current_schema(&env)?;
         let campaign = storage::campaign(&env, campaign_id)?;
         campaign.beneficiary.require_auth();
+        if storage::is_paused(&env) {
+            return Err(Error::Paused);
+        }
         let obligation_before = Self::campaign_obligation(&env, &campaign);
 
         let mut claimable: i128 = 0;
@@ -2486,10 +2505,39 @@ impl Aidline {
         // Advance is the lesser of the 20% cap and available escrow.
         let advance = if available < cap { available } else { cap };
 
-        let obligation_before = Self::campaign_obligation(&env, &campaign);
-        Self::pay_beneficiaries(&env, &campaign, advance)?;
+        let fee_bps = storage::platform_fee(&env);
+        let treasury = if fee_bps > 0 {
+            storage::treasury(&env)
+        } else {
+            None
+        };
+        let fee = if fee_bps > 0 && treasury.is_some() {
+            advance
+                .checked_mul(fee_bps as i128)
+                .ok_or(Error::InvalidAmount)?
+                / BPS_DENOM
+        } else {
+            0
+        };
+        let beneficiary_payout = advance - fee;
 
-        // Record: advance is accounted as both released and emergency_advance.
+        let obligation_before = Self::campaign_obligation(&env, &campaign);
+        if beneficiary_payout > 0 {
+            Self::pay_beneficiaries(&env, &campaign, beneficiary_payout)?;
+        }
+        if fee > 0
+            && let Some(ref treasury_addr) = treasury
+        {
+            Self::transfer_if_positive(
+                &env,
+                &campaign.token,
+                &env.current_contract_address(),
+                treasury_addr,
+                fee,
+            )?;
+        }
+
+        // Record: gross advance is accounted as both released and emergency_advance.
         campaign.released += advance;
         campaign.emergency_advance = advance;
         storage::save_campaign(&env, &campaign);
@@ -2500,6 +2548,7 @@ impl Aidline {
             verifier: campaign.verifier.clone(),
             milestone_index: 0,
             amount: advance,
+            fee,
         }
         .publish(&env);
 
@@ -2761,8 +2810,19 @@ impl Aidline {
             None
         };
         let fee = if fee_bps > 0 && treasury.is_some() {
-            let raw_fee = milestone_amount.checked_mul(fee_bps as i128).unwrap_or(0) / BPS_DENOM;
-            raw_fee.min(remaining)
+            let total_fee = milestone_amount
+                .checked_mul(fee_bps as i128)
+                .ok_or(Error::InvalidAmount)?
+                / BPS_DENOM;
+            let advance_fee = if already_paid > 0 {
+                already_paid
+                    .checked_mul(fee_bps as i128)
+                    .ok_or(Error::InvalidAmount)?
+                    / BPS_DENOM
+            } else {
+                0
+            };
+            total_fee.saturating_sub(advance_fee).min(remaining)
         } else {
             0
         };
@@ -3277,6 +3337,9 @@ impl Aidline {
     /// - [`Error::ActionExpired`]: the grace period has passed.
     pub fn execute_action(env: Env, action_id: u64) -> Result<(), Error> {
         Self::ensure_current_schema(&env)?;
+        if storage::is_paused(&env) {
+            return Err(Error::Paused);
+        }
         let queued = storage::queued_action(&env, action_id).ok_or(Error::ActionNotFound)?;
         let now = env.ledger().timestamp();
         if now < queued.eta {
@@ -3931,7 +3994,15 @@ impl Aidline {
             return Err(Error::NotStalled);
         }
         let votes = storage::cancel_vote_total(env, campaign.id);
-        if votes <= 0 || votes * 10_000 < campaign.raised * CANCEL_VOTE_BPS {
+        if votes <= 0 {
+            return Err(Error::VoteThresholdNotReached);
+        }
+        let lhs = votes.checked_mul(BPS_DENOM).ok_or(Error::InvalidAmount)?;
+        let rhs = campaign
+            .raised
+            .checked_mul(CANCEL_VOTE_BPS)
+            .ok_or(Error::InvalidAmount)?;
+        if lhs < rhs {
             return Err(Error::VoteThresholdNotReached);
         }
 

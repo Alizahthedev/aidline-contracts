@@ -142,3 +142,73 @@ fn refunds_work_while_paused() {
     assert_eq!(refunded, 300);
     assert_eq!(s.token.balance(&donor), 500);
 }
+
+#[test]
+fn pause_blocks_apply_matching_claim_streamed_create_pledge_and_execute_action() {
+    let s = Setup::new();
+    let deadline = s.env.ledger().timestamp() + 30 * DAY;
+
+    // Campaign with streaming milestone for claim_streamed
+    let stream_id = s.client.create_campaign_with_streams(
+        &s.creator,
+        &s.beneficiary,
+        &s.verifier,
+        &s.token.address,
+        &CampaignKind::Emergency,
+        &String::from_str(&s.env, "ipfs://stream-pause"),
+        &deadline,
+        &vec![&s.env, 300, 700],
+        &vec![&s.env, 10, 0],
+    );
+    let donor = s.donor(1_000);
+    let sponsor = s.donor(2_000_000);
+    s.client.donate(&donor, &stream_id, &300);
+    s.client
+        .deposit_sponsor_pool(&sponsor, &stream_id, &5_000, &1_000_000);
+    s.client.approve_milestone(&stream_id, &s.proof());
+
+    // Queue a timelocked admin action and advance past eta so it is ready.
+    let action_id = s
+        .client
+        .queue_action(&crate::TimelockedAction::SetBondRequirement(100));
+    s.env
+        .ledger()
+        .set_timestamp(s.env.ledger().timestamp() + 3 * DAY);
+
+    // Prepare a pledge allowance.
+    let pledgor = s.donor(500);
+    let expiry = s.env.ledger().sequence() + 1_000;
+    s.token
+        .approve(&pledgor, &s.client.address, &200, &expiry);
+
+    // Prepare a cancelled campaign for refund_for verification while paused.
+    let cancel_id = s.campaign();
+    let donor2 = s.donor(400);
+    s.client.donate(&donor2, &cancel_id, &400);
+    s.client.cancel_campaign(&s.creator, &cancel_id);
+
+    // Pause contract
+    s.client.pause();
+
+    assert_eq!(
+        s.client
+            .try_apply_matching(&sponsor, &stream_id, &donor, &300),
+        Err(Ok(Error::Paused))
+    );
+    assert_eq!(
+        s.client.try_claim_streamed(&stream_id),
+        Err(Ok(Error::Paused))
+    );
+    assert_eq!(
+        s.client.try_create_pledge(&pledgor, &stream_id, &200),
+        Err(Ok(Error::Paused))
+    );
+    assert_eq!(
+        s.client.try_execute_action(&action_id),
+        Err(Ok(Error::Paused))
+    );
+
+    // refund_for still works while paused
+    assert_eq!(s.client.refund_for(&donor2, &cancel_id), 400);
+    assert_eq!(s.token.balance(&donor2), 400);
+}
