@@ -482,3 +482,46 @@ fn is_milestone_overdue_tracks_due_date_timestamps_and_progression() {
     s.client.cancel_campaign(&s.creator, &id2);
     assert!(!s.client.is_milestone_overdue(&id2));
 }
+
+#[test]
+fn create_campaign_with_due_dates_validates_by_reference_and_meters_cleanly() {
+    let s = Setup::new();
+    let env = &s.env;
+    let now = env.ledger().timestamp();
+
+    let milestones = vec![env, 100, 200, 300, 400];
+    let due_dates = vec![
+        env,
+        now + 5 * DAY,
+        now + 10 * DAY,
+        now + 15 * DAY,
+        now + 20 * DAY,
+    ];
+
+    env.cost_estimate().budget().reset_default();
+    let id = s.client.create_campaign_with_due_dates(
+        &s.creator,
+        &s.beneficiary,
+        &s.verifier,
+        &s.token.address,
+        &CampaignKind::Climate,
+        &String::from_str(env, "ipfs://due-dates-ref"),
+        &(now + 30 * DAY),
+        &milestones,
+        &due_dates,
+    );
+    let cpu = env.cost_estimate().budget().cpu_instruction_cost();
+    let mem = env.cost_estimate().budget().memory_bytes_cost();
+    assert!(cpu > 0);
+    assert!(mem > 0);
+
+    let campaign = s.client.get_campaign(&id);
+    assert_eq!(campaign.goal, 1_000);
+    assert_eq!(campaign.milestones, milestones);
+    for (idx, expected_due) in due_dates.iter().enumerate() {
+        assert_eq!(
+            s.client.get_milestone_due_date(&id, &(idx as u32)),
+            Some(expected_due)
+        );
+    }
+}

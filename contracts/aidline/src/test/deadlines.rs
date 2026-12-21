@@ -480,6 +480,35 @@ fn milestone_release_deducts_fee_and_sends_to_treasury() {
 }
 
 #[test]
+fn milestone_release_returns_invalid_amount_on_fee_overflow() {
+    let s = Setup::new();
+    let treasury = Address::generate(&s.env);
+    s.client.set_platform_fee(&200); // 2% fee
+    s.client.set_treasury(&treasury);
+
+    let huge = i128::MAX / 100;
+    let id = s.client.create_campaign(
+        &s.creator,
+        &s.beneficiary,
+        &s.verifier,
+        &s.token.address,
+        &CampaignKind::Emergency,
+        &String::from_str(&s.env, "ipfs://fee-overflow"),
+        &(s.env.ledger().timestamp() + 30 * DAY),
+        &vec![&s.env, huge],
+    );
+    let donor = s.donor(huge);
+    s.client.donate(&donor, &id, &huge);
+
+    assert_eq!(
+        s.client.try_approve_milestone(&id, &s.proof()),
+        Err(Ok(Error::InvalidAmount))
+    );
+    assert_eq!(s.token.balance(&treasury), 0);
+    assert_eq!(s.token.balance(&s.beneficiary), 0);
+}
+
+#[test]
 fn refund_math_unaffected_by_platform_fee() {
     let s = Setup::new();
     let treasury = Address::generate(&s.env);
