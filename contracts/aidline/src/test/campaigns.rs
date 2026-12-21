@@ -1098,3 +1098,30 @@ fn test_max_milestones_bound_across_campaign_types() {
         Err(Ok(Error::InvalidMilestones))
     );
 }
+
+#[test]
+fn archive_campaign_deletes_campaign_pledges_only() {
+    let s = Setup::new();
+    let id0 = s.campaign();
+    let id1 = s.campaign();
+    let donor = s.donor(1_000);
+    let pledger = s.donor(1_000);
+    let expiry = s.env.ledger().sequence() + 1_000;
+    s.token
+        .approve(&pledger, &s.client.address, &1_000, &expiry);
+
+    let pledge0 = s.client.create_pledge(&pledger, &id0, &300);
+    let pledge1 = s.client.create_pledge(&pledger, &id1, &300);
+    assert!(s.client.get_pledge(&pledge0).is_some());
+    assert!(s.client.get_pledge(&pledge1).is_some());
+
+    s.client.donate(&donor, &id0, &1_000);
+    s.client.approve_milestone(&id0, &s.proof());
+    s.client.approve_milestone(&id0, &s.proof());
+    s.client.approve_milestone(&id0, &s.proof());
+    assert_eq!(s.client.get_campaign(&id0).status, CampaignStatus::Completed);
+
+    s.client.archive_campaign(&id0);
+    assert_eq!(s.client.get_pledge(&pledge0), None);
+    assert!(s.client.get_pledge(&pledge1).is_some());
+}

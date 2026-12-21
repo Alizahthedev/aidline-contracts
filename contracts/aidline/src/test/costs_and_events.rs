@@ -34,18 +34,34 @@ fn test_measure_resource_costs() {
         &(env.ledger().timestamp() + 30 * DAY),
         &vec![env, 1000, 1000],
     );
+    let create_cpu = env.cost_estimate().budget().cpu_instruction_cost();
+    let create_mem = env.cost_estimate().budget().memory_bytes_cost();
+    assert!(create_cpu > 0 && create_mem > 0);
+    std::println!("create_campaign: cpu={create_cpu} mem={create_mem}");
 
     // 2. donate (fund fully so later steps succeed)
     env.cost_estimate().budget().reset_default();
     s.client.donate(&donor, &id, &2000);
+    let donate_cpu = env.cost_estimate().budget().cpu_instruction_cost();
+    let donate_mem = env.cost_estimate().budget().memory_bytes_cost();
+    assert!(donate_cpu > 0 && donate_mem > 0);
+    std::println!("donate: cpu={donate_cpu} mem={donate_mem}");
 
     // 3. emergency_fast_track
     env.cost_estimate().budget().reset_default();
     s.client.emergency_fast_track(&id);
+    let fast_track_cpu = env.cost_estimate().budget().cpu_instruction_cost();
+    let fast_track_mem = env.cost_estimate().budget().memory_bytes_cost();
+    assert!(fast_track_cpu > 0 && fast_track_mem > 0);
+    std::println!("emergency_fast_track: cpu={fast_track_cpu} mem={fast_track_mem}");
 
     // 4. approve_milestone (milestone 0 = 1000, advance = 400, remaining = 600)
     env.cost_estimate().budget().reset_default();
     s.client.approve_milestone(&id, &s.proof());
+    let approve_cpu = env.cost_estimate().budget().cpu_instruction_cost();
+    let approve_mem = env.cost_estimate().budget().memory_bytes_cost();
+    assert!(approve_cpu > 0 && approve_mem > 0);
+    std::println!("approve_milestone: cpu={approve_cpu} mem={approve_mem}");
 
     // 5. cancel_campaign (create a new campaign to cancel)
     let id2 = s.client.create_campaign(
@@ -60,11 +76,19 @@ fn test_measure_resource_costs() {
     );
     env.cost_estimate().budget().reset_default();
     s.client.cancel_campaign(&s.creator, &id2);
+    let cancel_cpu = env.cost_estimate().budget().cpu_instruction_cost();
+    let cancel_mem = env.cost_estimate().budget().memory_bytes_cost();
+    assert!(cancel_cpu > 0 && cancel_mem > 0);
+    std::println!("cancel_campaign: cpu={cancel_cpu} mem={cancel_mem}");
 
     // 6. refund, pass deadline so refund is available on the original campaign
     s.pass_deadline();
     env.cost_estimate().budget().reset_default();
     s.client.refund(&donor, &id);
+    let refund_cpu = env.cost_estimate().budget().cpu_instruction_cost();
+    let refund_mem = env.cost_estimate().budget().memory_bytes_cost();
+    assert!(refund_cpu > 0 && refund_mem > 0);
+    std::println!("refund: cpu={refund_cpu} mem={refund_mem}");
 
     // Maintainers: to regenerate the resource-cost table, run this test with
     // `cargo test test_measure_resource_costs -- --nocapture` and insert

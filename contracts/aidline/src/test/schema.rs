@@ -131,7 +131,7 @@ fn every_mutating_entry_point_refuses_to_run_while_a_migration_is_pending() {
     assert_pending!(s.client.try_set_slasher(&outsider));
     assert_pending!(s.client.try_set_platform_fee(&0));
     assert_pending!(s.client.try_set_treasury(&outsider));
-    assert_pending!(s.client.try_sweep_dust(&outsider));
+    assert_pending!(s.client.try_sweep_dust(&s.token.address, &outsider));
     assert_pending!(s.client.try_add_allowed_token(&outsider));
     assert_pending!(s.client.try_remove_allowed_token(&s.token.address));
     assert_pending!(s.client.try_set_bond_requirement(&0));

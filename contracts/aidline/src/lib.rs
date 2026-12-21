@@ -1047,7 +1047,7 @@ impl Aidline {
         milestones: Vec<i128>,
     ) -> Result<u64, Error> {
         let mut verifiers = Vec::new(&env);
-        verifiers.push_back(verifier.clone());
+        verifiers.push_back(verifier);
         Self::create_multisig_campaign_inner(
             env,
             creator,
@@ -1086,7 +1086,7 @@ impl Aidline {
         min_donation: i128,
     ) -> Result<u64, Error> {
         let mut verifiers = Vec::new(&env);
-        verifiers.push_back(verifier.clone());
+        verifiers.push_back(verifier);
         Self::create_multisig_campaign_inner(
             env,
             creator,
@@ -1123,7 +1123,7 @@ impl Aidline {
         approval_cooldown: u64,
     ) -> Result<u64, Error> {
         let mut verifiers = Vec::new(&env);
-        verifiers.push_back(verifier.clone());
+        verifiers.push_back(verifier);
         Self::create_multisig_campaign_inner(
             env,
             creator,
@@ -1310,21 +1310,7 @@ impl Aidline {
             return Err(Error::InvalidMilestones);
         }
         Self::validate_milestones(&milestones)?;
-
-        let now = env.ledger().timestamp();
-        let mut prev_due = 0u64;
-        for (i, due_date) in milestone_due_dates.iter().enumerate() {
-            if due_date <= now {
-                return Err(Error::DeadlineInPast);
-            }
-            if i > 0 && due_date <= prev_due {
-                return Err(Error::InvalidMilestones);
-            }
-            if due_date > deadline {
-                return Err(Error::InvalidMilestones);
-            }
-            prev_due = due_date;
-        }
+        Self::validate_milestone_due_dates(&env, deadline, &milestone_due_dates)?;
 
         let id = Self::create_campaign(
             env.clone(),
@@ -1619,13 +1605,24 @@ impl Aidline {
             if storage::has_block_vote(&env, campaign_id, pending.nonce, &caller) {
                 return Err(Error::AlreadyChallenged);
             }
-            let weight = storage::contribution(&env, campaign_id, &caller);
+            let weight = Self::donor_voting_weight(&env, campaign_id, &caller);
             if weight <= 0 {
                 return Err(Error::NothingToRefund);
             }
             storage::set_block_vote(&env, campaign_id, pending.nonce, &caller);
-            pending.block_weight += weight;
-            if pending.block_weight * 10_000 >= campaign.raised * BLOCK_QUORUM_BPS {
+            pending.block_weight = pending
+                .block_weight
+                .checked_add(weight)
+                .ok_or(Error::InvalidAmount)?;
+            let lhs = pending
+                .block_weight
+                .checked_mul(BPS_DENOM)
+                .ok_or(Error::InvalidAmount)?;
+            let rhs = campaign
+                .raised
+                .checked_mul(BLOCK_QUORUM_BPS)
+                .ok_or(Error::InvalidAmount)?;
+            if lhs >= rhs {
                 true
             } else {
                 storage::save_pending_approval(&env, campaign_id, &pending);
@@ -1859,6 +1856,7 @@ impl Aidline {
             .ok_or(Error::InvalidAmount)?;
         storage::save_campaign(&env, &campaign);
         storage::add_contribution(&env, campaign_id, &donor, accepted);
+        Self::sync_active_cancel_vote(&env, campaign_id, &donor, accepted);
         let unmatched = storage::unmatched_donation(&env, campaign_id, &donor);
         storage::set_unmatched_donation(&env, campaign_id, &donor, unmatched + accepted);
         storage::add_campaign_donor(&env, campaign_id, &donor);
@@ -1993,6 +1991,9 @@ impl Aidline {
         donation_amount: i128,
     ) -> Result<i128, Error> {
         Self::ensure_current_schema(&env)?;
+        if storage::is_paused(&env) {
+            return Err(Error::Paused);
+        }
         if donation_amount <= 0 {
             return Err(Error::InvalidAmount);
         }
@@ -2160,6 +2161,9 @@ impl Aidline {
     ) -> Result<u64, Error> {
         Self::ensure_current_schema(&env)?;
         donor.require_auth();
+        if storage::is_paused(&env) {
+            return Err(Error::Paused);
+        }
 
         if pledged_amount <= 0 {
             return Err(Error::InvalidPledge);
@@ -2266,6 +2270,9 @@ impl Aidline {
         Self::ensure_current_schema(&env)?;
         let campaign = storage::campaign(&env, campaign_id)?;
         campaign.beneficiary.require_auth();
+        if storage::is_paused(&env) {
+            return Err(Error::Paused);
+        }
         let obligation_before = Self::campaign_obligation(&env, &campaign);
 
         let mut claimable: i128 = 0;
@@ -2316,7 +2323,7 @@ impl Aidline {
         if storage::cancel_vote(&env, campaign_id, &donor) > 0 {
             return Err(Error::AlreadyVoted);
         }
-        let weight = storage::contribution(&env, campaign_id, &donor);
+        let weight = Self::donor_voting_weight(&env, campaign_id, &donor);
         if weight <= 0 {
             return Err(Error::NothingToRefund);
         }
@@ -2485,10 +2492,39 @@ impl Aidline {
         // Advance is the lesser of the 20% cap and available escrow.
         let advance = if available < cap { available } else { cap };
 
-        let obligation_before = Self::campaign_obligation(&env, &campaign);
-        Self::pay_beneficiaries(&env, &campaign, advance)?;
+        let fee_bps = storage::platform_fee(&env);
+        let treasury = if fee_bps > 0 {
+            storage::treasury(&env)
+        } else {
+            None
+        };
+        let fee = if fee_bps > 0 && treasury.is_some() {
+            advance
+                .checked_mul(fee_bps as i128)
+                .ok_or(Error::InvalidAmount)?
+                / BPS_DENOM
+        } else {
+            0
+        };
+        let beneficiary_payout = advance - fee;
 
-        // Record: advance is accounted as both released and emergency_advance.
+        let obligation_before = Self::campaign_obligation(&env, &campaign);
+        if beneficiary_payout > 0 {
+            Self::pay_beneficiaries(&env, &campaign, beneficiary_payout)?;
+        }
+        if fee > 0
+            && let Some(ref treasury_addr) = treasury
+        {
+            Self::transfer_if_positive(
+                &env,
+                &campaign.token,
+                &env.current_contract_address(),
+                treasury_addr,
+                fee,
+            )?;
+        }
+
+        // Record: gross advance is accounted as both released and emergency_advance.
         campaign.released += advance;
         campaign.emergency_advance = advance;
         storage::save_campaign(&env, &campaign);
@@ -2499,6 +2535,7 @@ impl Aidline {
             verifier: campaign.verifier.clone(),
             milestone_index: 0,
             amount: advance,
+            fee,
         }
         .publish(&env);
 
@@ -2760,8 +2797,19 @@ impl Aidline {
             None
         };
         let fee = if fee_bps > 0 && treasury.is_some() {
-            let raw_fee = milestone_amount.checked_mul(fee_bps as i128).unwrap_or(0) / BPS_DENOM;
-            raw_fee.min(remaining)
+            let total_fee = milestone_amount
+                .checked_mul(fee_bps as i128)
+                .ok_or(Error::InvalidAmount)?
+                / BPS_DENOM;
+            let advance_fee = if already_paid > 0 {
+                already_paid
+                    .checked_mul(fee_bps as i128)
+                    .ok_or(Error::InvalidAmount)?
+                    / BPS_DENOM
+            } else {
+                0
+            };
+            total_fee.saturating_sub(advance_fee).min(remaining)
         } else {
             0
         };
@@ -3129,6 +3177,7 @@ impl Aidline {
         target.raised += amount;
         storage::save_campaign(&env, &target);
         storage::add_contribution(&env, to_campaign, &donor, amount);
+        Self::sync_active_cancel_vote(&env, to_campaign, &donor, amount);
         let unmatched = storage::unmatched_donation(&env, to_campaign, &donor);
         storage::set_unmatched_donation(&env, to_campaign, &donor, unmatched + amount);
         storage::add_campaign_donor(&env, to_campaign, &donor);
@@ -3276,6 +3325,9 @@ impl Aidline {
     /// - [`Error::ActionExpired`]: the grace period has passed.
     pub fn execute_action(env: Env, action_id: u64) -> Result<(), Error> {
         Self::ensure_current_schema(&env)?;
+        if storage::is_paused(&env) {
+            return Err(Error::Paused);
+        }
         let queued = storage::queued_action(&env, action_id).ok_or(Error::ActionNotFound)?;
         let now = env.ledger().timestamp();
         if now < queued.eta {
@@ -3758,6 +3810,30 @@ impl Aidline {
         }
     }
 
+    /// Validates that `milestone_due_dates` are strictly in the future,
+    /// monotonically increasing, and do not exceed `deadline`.
+    fn validate_milestone_due_dates(
+        env: &Env,
+        deadline: u64,
+        milestone_due_dates: &Vec<u64>,
+    ) -> Result<(), Error> {
+        let now = env.ledger().timestamp();
+        let mut prev_due = 0u64;
+        for (i, due_date) in milestone_due_dates.iter().enumerate() {
+            if due_date <= now {
+                return Err(Error::DeadlineInPast);
+            }
+            if i > 0 && due_date <= prev_due {
+                return Err(Error::InvalidMilestones);
+            }
+            if due_date > deadline {
+                return Err(Error::InvalidMilestones);
+            }
+            prev_due = due_date;
+        }
+        Ok(())
+    }
+
     /// Validates that `milestones` contains between 1 and [`MAX_MILESTONES`]
     /// strictly positive amounts and returns their checked sum.
     fn validate_milestones(milestones: &Vec<i128>) -> Result<i128, Error> {
@@ -3931,28 +4007,48 @@ impl Aidline {
             return Err(Error::NotStalled);
         }
         let votes = storage::cancel_vote_total(env, campaign.id);
-        if votes <= 0 || votes * 10_000 < campaign.raised * CANCEL_VOTE_BPS {
+        if votes <= 0 {
+            return Err(Error::VoteThresholdNotReached);
+        }
+        let lhs = votes.checked_mul(BPS_DENOM).ok_or(Error::InvalidAmount)?;
+        let rhs = campaign
+            .raised
+            .checked_mul(CANCEL_VOTE_BPS)
+            .ok_or(Error::InvalidAmount)?;
+        if lhs < rhs {
             return Err(Error::VoteThresholdNotReached);
         }
 
-        campaign.status = CampaignStatus::Cancelled;
-        storage::set_campaign_status(env, campaign.id, campaign.status);
-        storage::remove_pending_approval(env, campaign.id);
-        storage::remove_milestone_due_dates(env, campaign.id);
-        Self::settle_streams(env, campaign);
-        storage::save_campaign(env, campaign);
-        Self::close_verifier_assignments(env, &campaign.verifiers);
         let caller = cancelled_by
             .cloned()
             .unwrap_or_else(|| env.current_contract_address());
-        let unreleased_amount = campaign.raised.saturating_sub(campaign.released);
-        CampaignCancelled {
-            campaign_id: campaign.id,
-            caller,
-            unreleased_amount,
-        }
-        .publish(env);
+        Self::cancel_campaign_state(env, campaign, Some(&caller));
         Ok(())
+    }
+
+    /// Keeps a donor's active cancel vote and the campaign's total cancel-vote
+    /// weight synchronized when the donor adds more funds to the campaign.
+    fn sync_active_cancel_vote(env: &Env, campaign_id: u64, donor: &Address, delta: i128) {
+        if delta <= 0 {
+            return;
+        }
+        let current_vote = storage::cancel_vote(env, campaign_id, donor);
+        if current_vote > 0 {
+            storage::set_cancel_vote(env, campaign_id, donor, current_vote + delta);
+            let total = storage::cancel_vote_total(env, campaign_id) + delta;
+            storage::set_cancel_vote_total(env, campaign_id, total);
+        }
+    }
+
+    /// Returns a caller's direct donor contribution eligible for governance
+    /// voting (`vote_cancel` and `block_milestone`), excluding any sponsor
+    /// matching pool funds credited for pro-rata refund accounting.
+    fn donor_voting_weight(env: &Env, campaign_id: u64, caller: &Address) -> i128 {
+        let total_contribution = storage::contribution(env, campaign_id, caller);
+        let sponsor_matched = storage::sponsor_pool(env, campaign_id, caller)
+            .map(|pool| pool.matched)
+            .unwrap_or(0);
+        total_contribution.saturating_sub(sponsor_matched)
     }
 
     /// How much of `stream` has vested at the current ledger time.
@@ -4042,39 +4138,41 @@ impl Aidline {
         let tok = token::Client::new(env, &campaign.token);
         let contract_addr = env.current_contract_address();
 
-        // Phase 1: gather active pledges for this campaign.
-        let mut active_pledges: Vec<Pledge> = Vec::new(env);
+        // Phase 1: gather active pledge IDs for this campaign.
         let mut total_remaining: i128 = 0;
         // Only this campaign's own pledge ids are read (#125). Pledges that are
         // cancelled or fully pulled are dropped from the list so it stays short.
         let pledge_ids = storage::campaign_pledges(env, campaign_id);
-        let mut still_open: Vec<u64> = Vec::new(env);
+        let mut active_pledge_ids: Vec<u64> = Vec::new(env);
         for pledge_id in pledge_ids.iter() {
             if let Some(p) = storage::pledge(env, pledge_id)
                 && p.active
                 && p.pulled_amount < p.pledged_amount
             {
                 total_remaining += p.pledged_amount - p.pulled_amount;
-                still_open.push_back(pledge_id);
-                active_pledges.push_back(p);
+                active_pledge_ids.push_back(pledge_id);
             }
         }
-        if still_open.len() != pledge_ids.len() {
-            storage::save_campaign_pledges(env, campaign_id, &still_open);
+        if active_pledge_ids.len() != pledge_ids.len() {
+            storage::save_campaign_pledges(env, campaign_id, &active_pledge_ids);
         }
-        if total_remaining == 0 || active_pledges.is_empty() {
+        if total_remaining == 0 || active_pledge_ids.is_empty() {
             return 0;
         }
 
-        // Phase 2: pull proportionally toward `needed`.
+        // Phase 2: pull proportionally toward `needed`, loading each pledge on demand.
         let mut total_pulled: i128 = 0;
 
-        for mut pledge in active_pledges.iter() {
+        for pledge_id in active_pledge_ids.iter() {
             // Pulled pledges count towards `raised`, which must never pass the goal.
             let headroom = campaign.goal.saturating_sub(campaign.raised);
             if headroom <= 0 {
                 break;
             }
+
+            let Some(mut pledge) = storage::pledge(env, pledge_id) else {
+                continue;
+            };
 
             let pledge_remaining = pledge.pledged_amount - pledge.pulled_amount;
 
