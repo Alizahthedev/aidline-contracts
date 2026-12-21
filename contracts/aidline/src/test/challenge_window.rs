@@ -276,3 +276,55 @@ fn block_milestone_returns_invalid_amount_on_quorum_overflow() {
         Err(Ok(Error::InvalidAmount))
     );
 }
+
+// ── Verifier reassignment vs pending approvals (#346, #347) ─────────────────
+#[test]
+fn reassign_verifier_is_blocked_while_a_proposal_is_pending() {
+    let s = Setup::new();
+    let id = funded(&s, 0);
+    s.client.approve_milestone(&id, &s.proof());
+    assert!(s.client.pending_approval(&id).is_some());
+    let replacement = Address::generate(&s.env);
+    s.client.add_verifier(&s.admin, &replacement);
+    assert_eq!(
+        s.client.try_reassign_verifier(&id, &replacement),
+        Err(Ok(Error::ProposalPending))
+    );
+    // Block the proposal, then reassignment succeeds.
+    assert!(s.client.block_milestone(&s.admin, &id));
+    s.client.reassign_verifier(&id, &replacement);
+    let c = s.client.get_campaign(&id);
+    assert_eq!(c.verifier, replacement);
+}
+
+#[test]
+fn reassign_verifier_clears_partial_approvals_and_proofs_for_current_milestone() {
+    let s = Setup::new();
+    let id = funded(&s, 0);
+    s.client.approve_milestone(&id, &s.proof());
+    assert!(s.client.block_milestone(&s.admin, &id));
+    let replacement = Address::generate(&s.env);
+    s.client.add_verifier(&s.admin, &replacement);
+    s.client.reassign_verifier(&id, &replacement);
+    let approvals_cleared = s.env.as_contract(&s.client.address, || {
+        s.env
+            .storage()
+            .persistent()
+            .get::<crate::DataKey, soroban_sdk::Vec<soroban_sdk::Address>>(
+                &crate::DataKey::MilestoneApprovals(id, 0),
+            )
+            .is_none()
+    });
+    assert!(approvals_cleared);
+    let proofs_cleared = s.env.as_contract(&s.client.address, || {
+        s.env
+            .storage()
+            .persistent()
+            .get::<crate::DataKey, soroban_sdk::Vec<soroban_sdk::String>>(
+                &crate::DataKey::MilestoneApprovalProofs(id, 0),
+            )
+            .is_none()
+    });
+    assert!(proofs_cleared);
+    assert!(s.client.pending_approval(&id).is_none());
+}

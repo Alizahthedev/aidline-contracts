@@ -170,7 +170,7 @@ fn pause_blocks_apply_matching_claim_streamed_create_pledge_and_execute_action()
     // Queue a timelocked admin action and advance past eta so it is ready.
     let action_id = s
         .client
-        .queue_action(&crate::TimelockedAction::SetBondRequirement(100));
+        .queue_action(&s.admin, &crate::TimelockedAction::SetBondRequirement(100));
     s.env
         .ledger()
         .set_timestamp(s.env.ledger().timestamp() + 3 * DAY);

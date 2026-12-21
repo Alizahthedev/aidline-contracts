@@ -9,7 +9,7 @@ fn queued_action_waits_for_the_delay_then_runs() {
     let s = Setup::new();
     let id = s
         .client
-        .queue_action(&TimelockedAction::SetBondRequirement(500));
+        .queue_action(&s.admin, &TimelockedAction::SetBondRequirement(500));
     assert!(!s.env.events().all().events().is_empty(), "queue event");
 
     let eta = s.client.queued_action(&id).unwrap().eta;
@@ -42,7 +42,7 @@ fn queued_action_expires_after_the_grace_period() {
     let s = Setup::new();
     let id = s
         .client
-        .queue_action(&TimelockedAction::SetBondWithdrawDelay(DAY));
+        .queue_action(&s.admin, &TimelockedAction::SetBondWithdrawDelay(DAY));
     let eta = s.client.queued_action(&id).unwrap().eta;
 
     s.env.ledger().set_timestamp(eta + TIMELOCK_GRACE_PERIOD);
@@ -51,7 +51,7 @@ fn queued_action_expires_after_the_grace_period() {
 
     let late = s
         .client
-        .queue_action(&TimelockedAction::SetBondWithdrawDelay(2 * DAY));
+        .queue_action(&s.admin, &TimelockedAction::SetBondWithdrawDelay(2 * DAY));
     let late_eta = s.client.queued_action(&late).unwrap().eta;
     s.env
         .ledger()
@@ -68,7 +68,7 @@ fn admin_can_cancel_a_queued_action() {
     let s = Setup::new();
     let id = s
         .client
-        .queue_action(&TimelockedAction::SetBondRequirement(500));
+        .queue_action(&s.admin, &TimelockedAction::SetBondRequirement(500));
 
     s.client.cancel_action(&id);
     assert!(!s.env.events().all().events().is_empty(), "cancel event");
@@ -97,7 +97,7 @@ fn queued_slash_runs_the_normal_slash_logic_after_the_delay() {
 
     let action = s
         .client
-        .queue_action(&TimelockedAction::SlashVerifier(v.clone(), id, 150));
+        .queue_action(&s.admin, &TimelockedAction::SlashVerifier(v.clone(), id, 150));
     assert_eq!(s.client.get_verifier_bond(&v).unwrap().remaining, 400);
 
     let now = s.env.ledger().timestamp();
@@ -115,7 +115,7 @@ fn queued_reassignment_runs_after_the_delay() {
     let new_verifier = Address::generate(&s.env);
     s.client.add_verifier(&s.admin, &new_verifier);
 
-    let action = s.client.queue_action(&TimelockedAction::ReassignVerifier(
+    let action = s.client.queue_action(&s.admin, &TimelockedAction::ReassignVerifier(
         id,
         new_verifier.clone(),
     ));

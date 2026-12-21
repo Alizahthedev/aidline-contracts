@@ -313,13 +313,13 @@ fn test_events_emitted() {
     // ActionQueued (`tl_queue`), ActionCancelled (`tl_cancel`), ActionExecuted (`tl_exec`)
     let q1 = s
         .client
-        .queue_action(&TimelockedAction::SetBondWithdrawDelay(0));
+        .queue_action(&s.admin, &TimelockedAction::SetBondWithdrawDelay(0));
     assert_event_topic(&s, symbol_short!("tl_queue"));
     s.client.cancel_action(&q1);
     assert_event_topic(&s, symbol_short!("tl_cancel"));
     let q2 = s
         .client
-        .queue_action(&TimelockedAction::SetBondWithdrawDelay(0));
+        .queue_action(&s.admin, &TimelockedAction::SetBondWithdrawDelay(0));
     let now = s.env.ledger().timestamp();
     s.env.ledger().set_timestamp(now + TIMELOCK_DELAY);
     s.client.execute_action(&q2);
