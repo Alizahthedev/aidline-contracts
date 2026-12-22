@@ -45,12 +45,11 @@ pub use types::{
 };
 
 use events::{
-    ActionCancelled, ActionExecuted, ActionQueued, AdminAccepted, AdminChanged, AdminNominated,
-    AdminProposed, BeneficiaryPaid, BondRequirementUpdated, BondSlashed, BondWithdrawDelayUpdated,
-    BondWithdrawn, CampaignArchived, CampaignCancelled, CampaignCancelledWithReason,
-    CampaignCreated, CampaignExtended, CancelVoteWithdrawn, CancelVoted, ContractPaused,
-    ContractUnpaused, ContractUpgraded, Donated, DustSwept, EmergencyAdvanceReleased,
-    MatchingApplied, MetadataUpdated, Migrated, MilestoneApproved, MilestoneBlocked,
+    ActionCancelled, ActionExecuted, ActionQueued, AdminAccepted, AdminChanged, AdminProposed,
+    BeneficiaryPaid, BondRequirementUpdated, BondSlashed, BondWithdrawDelayUpdated, BondWithdrawn,
+    CampaignArchived, CampaignCancelled, CampaignCancelledWithReason, CampaignCreated,
+    CampaignExtended, CancelVoteWithdrawn, CancelVoted, ContractPaused, ContractUnpaused,
+    ContractUpgraded, Donated, DustSwept, EmergencyAdvanceReleased, MatchingApplied, MetadataUpdated, Migrated, MilestoneApproved, MilestoneBlocked,
     MilestoneFinalized, MilestoneProposed, MilestoneRejected, MilestoneReleased,
     PlatformFeeUpdated, PledgeCancelled, PledgeCreated, PledgePulled, PledgeSettlement,
     PledgeSkipped, Refunded, RoleGranted, RoleRevoked, SlasherChanged, SponsorPoolDeposited,
@@ -341,20 +340,14 @@ impl Aidline {
     /// Only the current admin may call this. The current admin retains full
     /// administrative authority until `candidate` explicitly accepts via
     /// [`accept_admin`]. Calling this again replaces any pending nomination.
-    /// Emits [`AdminNominated`].
+    /// Alias for [`propose_admin`].
+    ///
+    /// Delegates directly to [`propose_admin`] and emits [`AdminProposed`].
     ///
     /// # Errors
     /// - [`Error::Unauthorized`]: caller is not the current admin.
-    pub fn nominate_admin(env: Env, candidate: Address) {
-        let current_admin = storage::admin(&env)?;
-        current_admin.require_auth();
-        storage::bump_instance(&env);
-        storage::set_pending_admin(&env, &candidate);
-        AdminNominated {
-            current_admin,
-            pending_admin: candidate,
-        }
-        .publish(&env);
+    pub fn nominate_admin(env: Env, candidate: Address) -> Result<(), Error> {
+        Self::propose_admin(env, candidate)
     }
 
     /// Proposes transferring admin control to `new_admin`.
@@ -365,7 +358,7 @@ impl Aidline {
     ///
     /// # Errors
     /// - [`Error::Unauthorized`]: caller is not the current admin.
-    pub fn propose_admin(env: Env, new_admin: Address) {
+    pub fn propose_admin(env: Env, new_admin: Address) -> Result<(), Error> {
         let current_admin = storage::admin(&env)?;
         current_admin.require_auth();
         storage::bump_instance(&env);
@@ -375,6 +368,7 @@ impl Aidline {
             pending_admin: new_admin,
         }
         .publish(&env);
+        Ok(())
     }
 
     /// Finalizes a pending admin transfer.

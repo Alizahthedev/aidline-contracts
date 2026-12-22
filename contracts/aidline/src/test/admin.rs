@@ -188,11 +188,11 @@ fn nominate_admin_and_accept_flow_works() {
     let candidate2 = Address::generate(&s.env);
     let extra_verifier = Address::generate(&s.env);
 
-    // Nominate first candidate
+    // Nominate first candidate (alias emits AdminProposed)
     s.client.nominate_admin(&candidate);
     assert!(
         !s.env.events().all().events().is_empty(),
-        "AdminNominated event not emitted"
+        "AdminProposed event not emitted"
     );
     assert_eq!(s.client.pending_admin(), Some(candidate.clone()));
     assert_eq!(s.client.admin(), s.admin);
