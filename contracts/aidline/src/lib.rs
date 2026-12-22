@@ -46,9 +46,9 @@ pub use types::{
 
 use events::{
     ActionCancelled, ActionExecuted, ActionQueued, AdminAccepted, AdminChanged, AdminProposed,
-    BeneficiaryPaid, BondRequirementUpdated, BondSlashed, BondWithdrawDelayUpdated, BondWithdrawn,
-    CampaignArchived, CampaignCancelled, CampaignCancelledWithReason, CampaignCreated,
-    CampaignExtended, CancelVoteWithdrawn, CancelVoted, ContractPaused, ContractUnpaused,
+    AdminTransferCancelled, BeneficiaryPaid, BondRequirementUpdated, BondSlashed,
+    BondWithdrawDelayUpdated, BondWithdrawn, CampaignArchived, CampaignCancelled,
+    CampaignCancelledWithReason, CampaignCreated, CampaignExtended, CancelVoteWithdrawn, CancelVoted, ContractPaused, ContractUnpaused,
     ContractUpgraded, Donated, DustSwept, EmergencyAdvanceReleased, MatchingApplied, MetadataUpdated, Migrated, MilestoneApproved, MilestoneBlocked,
     MilestoneFinalized, MilestoneProposed, MilestoneRejected, MilestoneReleased,
     PlatformFeeUpdated, PledgeCancelled, PledgeCreated, PledgePulled, PledgeSettlement,
@@ -407,6 +407,30 @@ impl Aidline {
         AdminChanged {
             old: old_admin,
             new: pending,
+        }
+        .publish(&env);
+
+        Ok(())
+    }
+
+    /// Cancels a pending admin transfer nomination.
+    ///
+    /// Only the current admin may call this. Clears the pending admin
+    /// nomination and emits [`AdminTransferCancelled`].
+    ///
+    /// # Errors
+    /// - [`Error::Unauthorized`]: caller is not the current admin.
+    /// - [`Error::NoPendingAdmin`]: no admin transfer proposal is currently pending.
+    pub fn cancel_admin_transfer(env: Env) -> Result<(), Error> {
+        let current_admin = storage::admin(&env)?;
+        current_admin.require_auth();
+        let pending_admin = storage::pending_admin(&env).ok_or(Error::NoPendingAdmin)?;
+        storage::bump_instance(&env);
+        storage::remove_pending_admin(&env);
+
+        AdminTransferCancelled {
+            current_admin,
+            pending_admin,
         }
         .publish(&env);
 

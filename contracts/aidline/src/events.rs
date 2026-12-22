@@ -142,6 +142,15 @@ pub struct AdminAccepted {
     pub new_admin: Address,
 }
 
+/// Emitted when the current admin cancels a pending admin transfer.
+#[contractevent(topics = ["adm_canc"], data_format = "single-value")]
+pub struct AdminTransferCancelled {
+    #[topic]
+    pub current_admin: Address,
+    #[topic]
+    pub pending_admin: Address,
+}
+
 // ─── Issue #4: Verifier reassignment event ────────────────────────────────────
 
 /// Emitted when the admin reassigns a campaign to a different verifier.
