@@ -255,3 +255,30 @@ fn non_admin_cannot_nominate_admin() {
     assert_eq!(res.unwrap_err().unwrap(), expected_auth_err);
     assert_eq!(s.client.pending_admin(), None);
 }
+
+#[test]
+fn propose_admin_rejects_contract_address_and_current_admin() {
+    let s = Setup::new();
+
+    assert_eq!(
+        s.client.try_propose_admin(&s.client.address),
+        Err(Ok(Error::Unauthorized))
+    );
+    assert_eq!(
+        s.client.try_nominate_admin(&s.client.address),
+        Err(Ok(Error::Unauthorized))
+    );
+    assert_eq!(
+        s.client.try_propose_admin(&s.admin),
+        Err(Ok(Error::InvalidAmount))
+    );
+    assert_eq!(
+        s.client.try_nominate_admin(&s.admin),
+        Err(Ok(Error::InvalidAmount))
+    );
+    assert_eq!(s.client.pending_admin(), None);
+
+    let candidate = Address::generate(&s.env);
+    s.client.propose_admin(&candidate);
+    assert_eq!(s.client.pending_admin(), Some(candidate));
+}

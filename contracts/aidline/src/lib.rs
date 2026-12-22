@@ -345,7 +345,9 @@ impl Aidline {
     /// Delegates directly to [`propose_admin`] and emits [`AdminProposed`].
     ///
     /// # Errors
-    /// - [`Error::Unauthorized`]: caller is not the current admin.
+    /// - [`Error::Unauthorized`]: caller is not the current admin, or
+    ///   `candidate` is the contract address itself.
+    /// - [`Error::InvalidAmount`]: `candidate` is already the current admin.
     pub fn nominate_admin(env: Env, candidate: Address) -> Result<(), Error> {
         Self::propose_admin(env, candidate)
     }
@@ -357,10 +359,18 @@ impl Aidline {
     /// any existing pending proposal. Emits [`AdminProposed`].
     ///
     /// # Errors
-    /// - [`Error::Unauthorized`]: caller is not the current admin.
+    /// - [`Error::Unauthorized`]: caller is not the current admin, or
+    ///   `new_admin` is the contract address itself.
+    /// - [`Error::InvalidAmount`]: `new_admin` is already the current admin.
     pub fn propose_admin(env: Env, new_admin: Address) -> Result<(), Error> {
         let current_admin = storage::admin(&env)?;
         current_admin.require_auth();
+        if new_admin == env.current_contract_address() {
+            return Err(Error::Unauthorized);
+        }
+        if new_admin == current_admin {
+            return Err(Error::InvalidAmount);
+        }
         storage::bump_instance(&env);
         storage::set_pending_admin(&env, &new_admin);
         AdminProposed {
